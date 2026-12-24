@@ -9,7 +9,10 @@
 
 </div>
 
-Web dive is a small desktop app. Tell it what you want in Chinese, by voice or by typing, and it opens pages, searches, clicks, fills in forms and scrolls for you in the [WebCross](https://webcrossai.cn) browser, then tells you the result out loud.
+Web dive is a small desktop app. Tell it what you want in Chinese, by voice or by typing, and it opens pages, searches, clicks, fills in forms and scrolls for you in the [WebCross](https://www.webcrossai.cn) browser, then tells you the result out loud.
+
+> [!IMPORTANT]
+> **Web dive works together with WebCross.** Download and install WebCross for free from **[www.webcrossai.cn](https://www.webcrossai.cn)** first, then open Web dive.
 
 <div align="center"><img src="docs/screenshot.png" width="320" alt="Web dive window" /></div>
 
@@ -25,12 +28,20 @@ Web dive is a small desktop app. Tell it what you want in Chinese, by voice or b
 
 ## Install
 
+### Step 1: install WebCross
+
+Web dive listens to you and decides what to do. The WebCross browser is what actually opens and operates the pages, so Web dive cannot work without it.
+
+👉 **[Download WebCross](https://www.webcrossai.cn/en/download)** (Windows 10 / 11 64-bit, or macOS 13 and later on Apple silicon)
+
+### Step 2: install Web dive
+
 Download the file for your system from [Releases](../../releases/latest):
 
 | System | File |
 |---|---|
 | Windows 10 / 11 (64-bit) | `Web-dive-1.9.8.exe` |
-| macOS, Apple silicon (M series) | `Web-dive-1.9.8-mac-arm64.dmg` |
+| macOS 13 or later, Apple silicon (M series) | `Web-dive-1.9.8-mac-arm64.dmg` |
 
 - **Windows:** a portable app, just double-click it. It is not code-signed, so if SmartScreen appears the first time, choose "More info", then "Run anyway".
 - **macOS:** Apple silicon only; Intel Macs are not supported. Open the dmg and drag Web dive to Applications. The app is not notarized by Apple, so macOS blocks it the first time. Go to System Settings, Privacy & Security, and choose "Open Anyway".
@@ -39,7 +50,7 @@ Download the file for your system from [Releases](../../releases/latest):
 
 ## Getting started
 
-1. **Start WebCross first.** Web dive connects to it automatically. If the port is different, change it under Settings → WebCross port (设置 → WebCross 端口) and run the connection check.
+1. **Start WebCross first.** If you don't have it yet, get it from [www.webcrossai.cn](https://www.webcrossai.cn). Web dive connects to it automatically. If the port is different, change it under Settings → WebCross port (设置 → WebCross 端口) and run the connection check.
 2. **Add a key for the voice model.** Click the model name at the top right to open the settings.
    - Gemini: get a key from [Google AI Studio](https://aistudio.google.com/apikey). On Windows, the `GEMINI_API_KEY` system environment variable is also picked up automatically.
    - Higgs Realtime: get a key from [Boson AI](https://www.boson.ai/workspace/api-key).

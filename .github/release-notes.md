@@ -1,4 +1,9 @@
-**下载 / Downloads**
+**先安装 WebCross / Install WebCross first**
+
+Web dive 要配合 WebCross 使用，请先到 **[www.webcrossai.cn](https://www.webcrossai.cn)** 免费下载并安装。
+Web dive works together with WebCross. Download and install it for free from **[www.webcrossai.cn](https://www.webcrossai.cn)** first.
+
+**下载 Web dive / Download Web dive**
 
 | 系统 / System | 文件 / File |
 |---|---|

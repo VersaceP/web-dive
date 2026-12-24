@@ -9,7 +9,10 @@
 
 </div>
 
-Web dive 是一个桌面小程序：你用中文说（或打字）要做什么，它就在 [WebCross](https://webcrossai.cn) 浏览器里替你打开网页、查找、点击、填写和滚动，做完用语音告诉你结果。
+Web dive 是一个桌面小程序：你用中文说（或打字）要做什么，它就在 [WebCross](https://www.webcrossai.cn) 浏览器里替你打开网页、查找、点击、填写和滚动，做完用语音告诉你结果。
+
+> [!IMPORTANT]
+> **Web dive 要配合 WebCross 使用。** 请先到 **[www.webcrossai.cn](https://www.webcrossai.cn)** 免费下载并安装 WebCross，再打开 Web dive。
 
 <div align="center"><img src="docs/screenshot.png" width="320" alt="Web dive 界面" /></div>
 
@@ -23,12 +26,20 @@ Web dive 是一个桌面小程序：你用中文说（或打字）要做什么�
 
 ## 下载安装
 
+### 第一步：安装 WebCross
+
+Web dive 负责听你说话和决定怎么做，真正打开和操作网页的是 WebCross 浏览器，没有它就用不了。
+
+👉 **[下载 WebCross](https://www.webcrossai.cn/zh/download)**（支持 Windows 10 / 11 64 位，和 macOS 13 以上的 Apple 芯片）
+
+### 第二步：安装 Web dive
+
 到 [Releases](../../releases/latest) 下载对应的文件：
 
 | 系统 | 文件 |
 |---|---|
 | Windows 10 / 11（64 位） | `Web-dive-1.9.8.exe` |
-| macOS，Apple 芯片（M 系列） | `Web-dive-1.9.8-mac-arm64.dmg` |
+| macOS 13 以上，Apple 芯片（M 系列） | `Web-dive-1.9.8-mac-arm64.dmg` |
 
 - **Windows**：便携版，双击就能用。没有代码签名，第一次打开如果出现 SmartScreen 提示，点“更多信息 → 仍要运行”。
 - **macOS**：只支持 Apple 芯片，不支持 Intel。打开 dmg，把 Web dive 拖进“应用程序”。程序没有经过 Apple 公证，第一次会被拦下；到“系统设置 → 隐私与安全性”里点“仍要打开”。
@@ -37,7 +48,7 @@ Web dive 是一个桌面小程序：你用中文说（或打字）要做什么�
 
 ## 开始使用
 
-1. **先启动 WebCross。** Web dive 会自动连接；端口不对时，在“设置 → WebCross 端口”里改，并点“检测连接”。
+1. **先启动 WebCross。** 还没装的话，到 [www.webcrossai.cn](https://www.webcrossai.cn) 下载。Web dive 会自动连接；端口不对时，在“设置 → WebCross 端口”里改，并点“检测连接”。
 2. **填写语音模型的密钥。** 点右上角的模型名称打开设置：
    - Gemini：在 [Google AI Studio](https://aistudio.google.com/apikey) 获取。Windows 上也会自动读取系统环境变量 `GEMINI_API_KEY`。
    - Higgs Realtime：在 [Boson AI](https://www.boson.ai/workspace/api-key) 获取。
