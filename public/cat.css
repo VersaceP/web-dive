@@ -1,0 +1,186 @@
+/* 小猫的样子和动作。动作由 data-mood 决定：
+   rest 待着 / sleep 睡着 / type 看你打字 / hear 听你说 / watch 抬头看上面的对话 */
+.cat {
+  display: block;
+  user-select: none;
+  overflow: visible;
+  stroke: none;
+}
+
+/* 黑猫放在黑底上，靠一圈米白描边（像贴纸）把轮廓托出来。 */
+.cat .rim {
+  fill: #fff7ea;
+  stroke: #fff7ea;
+  stroke-width: 58;
+  stroke-linejoin: round;
+}
+
+.cat .whiskers {
+  fill: none;
+  stroke: #fff7ea;
+  stroke-width: 20;
+  stroke-linecap: round;
+}
+
+.cat .tail path {
+  fill: none;
+  stroke: #0b0a0d;
+  stroke-width: 66;
+  stroke-linecap: round;
+}
+
+.cat .tail .tail-rim {
+  stroke: #fff7ea;
+  stroke-width: 124;
+}
+
+.cat .lids {
+  opacity: 0;
+}
+
+.cat .lash,
+.cat .zzz {
+  fill: none;
+  stroke: #fff7ea;
+  stroke-width: 24;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cat .zzz {
+  opacity: 0;
+}
+
+.cat:not(.festive) :is(.hat, .scarf) {
+  display: none;
+}
+
+/* 能转动的部位，圆心都写成原图里的坐标。 */
+.cat .cat-head {
+  transform-origin: 600px 980px;
+}
+
+.cat .cat-lean {
+  transform-origin: 600px 1300px;
+}
+
+.cat .ear-l {
+  transform-origin: 320px 480px;
+}
+
+.cat .ear-r {
+  transform-origin: 900px 520px;
+}
+
+.cat .tail {
+  transform-origin: 960px 1290px;
+}
+
+.cat :is(.cat-head, .cat-lean, .ear-l, .ear-r, .pupils) {
+  transition: transform 0.24s cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.cat .lids {
+  animation: cat-blink 5.2s infinite;
+}
+
+.cat .tail {
+  animation: cat-tail 2.6s ease-in-out infinite alternate;
+}
+
+/* 睡着：趴低，闭眼，冒 z。 */
+.cat[data-mood='sleep'] .lids {
+  opacity: 1;
+  animation: none;
+}
+
+.cat[data-mood='sleep'] .cat-lean {
+  transform: translateY(96px);
+}
+
+.cat[data-mood='sleep'] .cat-head {
+  animation: cat-breathe 2.8s ease-in-out infinite alternate;
+}
+
+.cat[data-mood='sleep'] .zzz {
+  animation: cat-zzz 2.8s ease-in-out infinite;
+}
+
+/* 看你打字：眼睛往下盯着字。 */
+.cat[data-mood='type'] .pupils {
+  transform: translate(-44px, 62px);
+}
+
+.cat[data-mood='type'] .cat-head {
+  transform: translateY(26px) rotate(-4deg);
+}
+
+/* 听你说：身子歪向麦克风，声音越大耳朵张得越开。 */
+.cat[data-mood='hear'] .cat-lean {
+  transform: rotate(-6deg);
+}
+
+.cat[data-mood='hear'] .pupils {
+  transform: translate(-56px, 12px);
+}
+
+.cat[data-mood='hear'] .ear-l {
+  transform: rotate(calc(-3deg - var(--level, 0) * 13deg));
+}
+
+.cat[data-mood='hear'] .ear-r {
+  transform: rotate(calc(3deg + var(--level, 0) * 13deg));
+}
+
+/* 它在想、在操作、在说话时，抬头看上面的对话。 */
+.cat[data-mood='watch'] .pupils {
+  transform: translate(-30px, -62px);
+}
+
+@keyframes cat-blink {
+  0%,
+  95.9%,
+  98.6%,
+  100% {
+    opacity: 0;
+  }
+  96%,
+  98.5% {
+    opacity: 1;
+  }
+}
+
+@keyframes cat-tail {
+  from {
+    transform: rotate(-7deg);
+  }
+  to {
+    transform: rotate(11deg);
+  }
+}
+
+@keyframes cat-breathe {
+  to {
+    transform: translateY(20px);
+  }
+}
+
+@keyframes cat-zzz {
+  0% {
+    opacity: 0;
+    transform: translate(-30px, 60px);
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(40px, -60px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat * {
+    animation: none !important;
+  }
+}

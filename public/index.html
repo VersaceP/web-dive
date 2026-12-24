@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Web dive</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/cat.css" />
+  </head>
+  <body>
+    <header class="titlebar">
+      <img class="mark" src="/mark.svg" alt="" width="28" height="22" />
+      <h1 class="appname">Web dive</h1>
+      <button id="settingsToggle" class="model-button" type="button" title="打开设置">
+        <span id="modelLabel">语音模型</span>
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path d="M3 6h7M14 6h3M3 14h3M10 14h7" />
+          <circle cx="12" cy="6" r="2" />
+          <circle cx="8" cy="14" r="2" />
+        </svg>
+      </button>
+    </header>
+
+    <div class="viewport">
+      <main id="stage" class="stage" tabindex="-1">
+        <section id="welcome" class="welcome">
+          <h2>说一句话，让它替你操作浏览器</h2>
+          <ul id="setup" class="setup" hidden></ul>
+          <p>点麦克风开始说，或者先点一句试试：</p>
+          <ul class="examples">
+            <li><button type="button">打开大众点评找找合适餐厅</button></li>
+            <li><button type="button">浏览小红书笔记挑选合适的粉底液</button></li>
+            <li><button type="button">打开 12306，看看元旦去杭州的火车票</button></li>
+          </ul>
+        </section>
+        <div id="feed" class="feed" aria-live="polite"></div>
+      </main>
+      <button id="latest" class="latest" type="button" hidden>
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M6 2v8M2.5 6.5L6 10l3.5-3.5" /></svg>
+        回到最新
+      </button>
+    </div>
+
+    <div id="notice" class="notice" role="status" hidden>
+      <p id="noticeText"></p>
+      <button id="noticeClose" type="button" aria-label="关闭提示">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg>
+      </button>
+    </div>
+
+    <footer id="dock" class="dock">
+      <div class="statusline">
+        <div id="status" class="status" role="status">正在启动</div>
+        <button id="stop" class="stop" type="button" hidden>停止<kbd>Esc</kbd></button>
+      </div>
+      <canvas id="trace" class="trace" role="img" aria-label="麦克风收到的声音，听到你说话时变成橙色"></canvas>
+      <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="打开麦克风">
+        <svg class="bezel" viewBox="0 0 56 56" aria-hidden="true">
+          <circle cx="28" cy="28" r="23.5" pathLength="360" />
+          <path d="M22.6 1.4h10.8L28 10.4z" />
+        </svg>
+        <svg class="icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <rect x="9" y="2.5" width="6" height="12" rx="3" />
+          <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" />
+        </svg>
+      </button>
+      <form id="textForm" class="textform">
+        <input id="textInput" type="text" autocomplete="off" aria-label="打字输入指令" placeholder="打字也行，随时可以改口" />
+        <button type="submit">发送</button>
+        <span class="halo" aria-hidden="true"><i></i></span>
+        <div id="perch" class="perch" aria-hidden="true"></div>
+      </form>
+      <div class="under">
+        <label class="device">
+          <span class="visually-hidden">使用哪个麦克风</span>
+          <select id="micSelect"></select>
+          <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2 4l4 4 4-4" /></svg>
+        </label>
+        <button id="newSession" class="fresh" type="button" title="模型忘掉前面的对话，重新开始。打开的网页不受影响">
+          <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" /></svg>
+          新会话
+        </button>
+      </div>
+    </footer>
+
+    <dialog id="settings" class="settings" aria-labelledby="settingsTitle">
+      <form id="settingsForm" method="dialog">
+        <div class="settings-head">
+          <h2 id="settingsTitle">设置</h2>
+          <button id="settingsClose" class="plain" type="button">关闭</button>
+        </div>
+
+        <fieldset>
+          <legend>语音模型</legend>
+          <div id="providers" class="choices"></div>
+        </fieldset>
+
+        <div class="field" data-for="gemini">
+          <label for="geminiKey">Gemini API Key</label>
+          <div class="key-row">
+            <input id="geminiKey" type="password" autocomplete="off" spellcheck="false" />
+            <button id="geminiCheck" type="button" data-provider="gemini">检测密钥</button>
+          </div>
+          <p id="geminiResult" class="key-result" role="status" hidden></p>
+          <button id="geminiClear" class="plain" type="button" hidden>清除已保存的密钥</button>
+        </div>
+
+        <div class="field" data-for="higgs">
+          <label for="bosonKey">Boson API Key</label>
+          <div class="key-row">
+            <input id="bosonKey" type="password" autocomplete="off" spellcheck="false" />
+            <button id="bosonCheck" type="button" data-provider="higgs">检测密钥</button>
+          </div>
+          <p id="bosonResult" class="key-result" role="status" hidden></p>
+          <button id="bosonClear" class="plain" type="button" hidden>清除已保存的密钥</button>
+        </div>
+
+        <div class="field">
+          <label for="webcrossPort">WebCross 端口</label>
+          <div class="key-row">
+            <input id="webcrossPort" type="text" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" placeholder="留空就自动识别" />
+            <button id="webcrossCheck" type="button">检测连接</button>
+          </div>
+          <p id="webcrossResult" class="key-result" role="status" hidden></p>
+        </div>
+
+        <div class="field">
+          <label for="vadLevel">说话检测灵敏度</label>
+          <select id="vadLevel">
+            <option value="high">高：小声或离得远也能听到</option>
+            <option value="normal">中（默认）</option>
+            <option value="low">低：环境吵、经常误触发时用</option>
+          </select>
+        </div>
+
+        <label class="toggle">
+          <input id="bargeIn" type="checkbox" checked />
+          <span>
+            <strong>它说话时可以直接打断</strong>
+            <small>外放时如果它总被自己的声音打断，就关掉。关掉后仍可以点“停止”或打字打断。</small>
+          </span>
+        </label>
+
+        <div class="settings-foot">
+          <p>密钥只保存在这台电脑上</p>
+          <button id="settingsSave" class="primary" type="submit">保存设置</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="/gate.js"></script>
+    <script src="/cat.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

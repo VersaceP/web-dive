@@ -1,0 +1,52 @@
+name: Release
+
+# 推送 v 开头的标签后，打好 Windows 和 macOS 的安装包，各启动一次确认能打开，再放到 Releases。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, script: 'dist:win', files: 'dist/*.exe' }
+          - { os: macos-latest, script: 'dist:mac', files: 'dist/*.dmg' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run ${{ matrix.script }} -- --publish never
+
+      - name: Check that the app starts
+        run: |
+          export VOICE_DEMO_SMOKE=1
+          if [ "$RUNNER_OS" = macOS ]; then
+            log="$HOME/Library/Application Support/Web dive/app.log"
+            for app in dist/mac*/*.app; do codesign --verify --deep --strict "$app" && lipo -archs "$app/Contents/MacOS/Web dive"; done
+            "dist/mac-arm64/Web dive.app/Contents/MacOS/Web dive" > smoke.log 2>&1 &
+          else
+            log="$APPDATA/Web dive/app.log"
+            "dist/win-unpacked/Web dive.exe" > smoke.log 2>&1 &
+          fi
+          for i in $(seq 60); do grep -qs "SMOKE" smoke.log "$log" && break; sleep 1; done
+          cat smoke.log "$log"
+          grep -qs "SMOKE {" smoke.log "$log"
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --title "Web dive ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md || sleep 5
+          gh release upload "$GITHUB_REF_NAME" ${{ matrix.files }} -R "$GITHUB_REPOSITORY" --clobber

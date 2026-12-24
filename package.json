@@ -1,0 +1,66 @@
+{
+  "name": "web-dive",
+  "productName": "Web dive",
+  "version": "1.9.8",
+  "private": true,
+  "description": "中文语音驱动的浏览器助手演示：Gemini Live 1 / Higgs Realtime 1.5 + WebCross",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "desktop": "electron .",
+    "dist:win": "electron-builder --win portable --x64",
+    "dist:mac": "electron-builder --mac dmg --arm64"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "https-proxy-agent": "^7.0.6",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "cn.webcrossai.voice-browser-demo",
+    "productName": "Web dive",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**",
+      "src/**",
+      "public/**",
+      "assets/**",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signExecutable": false,
+      "icon": "assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "Web-dive-${version}.exe"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Web dive 需要用麦克风听你说话。Web dive uses the microphone to hear your voice commands."
+      },
+      "artifactName": "Web-dive-${version}-mac-${arch}.${ext}"
+    }
+  }
+}
