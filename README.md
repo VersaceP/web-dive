@@ -1,5 +1,5 @@
 <div align="center">
-<img src="public/mark.svg" width="88" alt="Web dive" />
+<img src="assets/icon.png" width="96" alt="Web dive" />
 
 # Web dive
 
