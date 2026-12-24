@@ -9,7 +9,7 @@
 
 </div>
 
-Web dive is a small desktop app. Tell it what you want in Chinese, by voice or by typing, and it opens pages, searches, clicks, fills in forms and scrolls for you in the [WebCross](https://www.webcrossai.cn) browser, then tells you the result out loud.
+Web dive is a small desktop app. Tell it what you want, by voice or by typing, and it opens pages, searches, clicks, fills in forms and scrolls for you in the [WebCross](https://www.webcrossai.cn) browser, then tells you the result out loud.
 
 > [!IMPORTANT]
 > **Web dive works together with WebCross.** Download and install WebCross for free from **[www.webcrossai.cn](https://www.webcrossai.cn)** first, then open Web dive.
@@ -23,7 +23,7 @@ Web dive is a small desktop app. Tell it what you want in Chinese, by voice or b
 - **Listens, talks and acts at the same time.** Change your mind while it is speaking or working, and it stops and does the new thing.
 - **Reads page structure, not screenshots.** It gets the accessibility tree from WebCross and clicks or types by element id, which is fast and precise.
 - **Keeps track of long tasks.** Before a long conversation is compressed, your own words, the steps taken and the current page are handed over to the model.
-- **Two voice models.** Gemini Live 1 (default) and Boson Higgs Realtime 1.5. Switch between them in the settings.
+- **Two voice models.** Gemini Live 1 is recommended and used by default. You can switch to Boson Higgs Realtime 1.5 in the settings.
 - **Keys stay on your computer.** They are never sent to the interface or written to the logs.
 
 ## Install
@@ -52,8 +52,8 @@ Download the file for your system from [Releases](../../releases/latest):
 
 1. **Start WebCross first.** If you don't have it yet, get it from [www.webcrossai.cn](https://www.webcrossai.cn). Web dive connects to it automatically. If the port is different, change it under Settings → WebCross port (设置 → WebCross 端口) and run the connection check.
 2. **Add a key for the voice model.** Click the model name at the top right to open the settings.
-   - Gemini: get a key from [Google AI Studio](https://aistudio.google.com/apikey). On Windows, the `GEMINI_API_KEY` system environment variable is also picked up automatically.
-   - Higgs Realtime: get a key from [Boson AI](https://www.boson.ai/workspace/api-key).
+   - **Gemini Live 1 (recommended):** it has worked better for operating web pages in our use. Get a key from [Google AI Studio](https://aistudio.google.com/apikey). On Windows, the `GEMINI_API_KEY` system environment variable is also picked up automatically.
+   - Higgs Realtime 1.5 (alternative): get a key from [Boson AI](https://www.boson.ai/workspace/api-key).
 3. **Click the microphone and talk.** For example:
    - “打开大众点评找找合适餐厅” (open Dianping and find a good restaurant)
    - “浏览小红书笔记挑选合适的粉底液” (browse Xiaohongshu posts and pick a foundation)

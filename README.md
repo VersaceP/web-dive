@@ -21,7 +21,7 @@ Web dive 是一个桌面小程序：你用中文说（或打字）要做什么�
 - **边听、边说、边操作**：它说话或操作时，你可以随时开口改主意，它会停下来做新的。
 - **读的是页面结构，不是截图**：通过 WebCross 读取无障碍树（AXTree），按元素编号点击和输入，又快又准。
 - **长任务不忘事**：对话快满时，先把你的原话、做过的操作和当前页面交接给模型，再压缩。
-- **两种语音模型**：Gemini Live 1（默认）和 Boson Higgs Realtime 1.5，在设置里切换。
+- **两种语音模型**：推荐用 Gemini Live 1（默认），也可以在设置里换成 Boson Higgs Realtime 1.5。
 - **密钥只留在本机**：不发给界面，也不写进日志。
 
 ## 下载安装
@@ -50,8 +50,8 @@ Web dive 负责听你说话和决定怎么做，真正打开和操作网页的�
 
 1. **先启动 WebCross。** 还没装的话，到 [www.webcrossai.cn](https://www.webcrossai.cn) 下载。Web dive 会自动连接；端口不对时，在“设置 → WebCross 端口”里改，并点“检测连接”。
 2. **填写语音模型的密钥。** 点右上角的模型名称打开设置：
-   - Gemini：在 [Google AI Studio](https://aistudio.google.com/apikey) 获取。Windows 上也会自动读取系统环境变量 `GEMINI_API_KEY`。
-   - Higgs Realtime：在 [Boson AI](https://www.boson.ai/workspace/api-key) 获取。
+   - **Gemini Live 1（推荐）**：实际使用中，操作网页的效果更好。密钥在 [Google AI Studio](https://aistudio.google.com/apikey) 获取。Windows 上也会自动读取系统环境变量 `GEMINI_API_KEY`。
+   - Higgs Realtime 1.5（备选）：密钥在 [Boson AI](https://www.boson.ai/workspace/api-key) 获取。
 3. **点麦克风，直接说。** 例如：
    - “打开大众点评找找合适餐厅”
    - “浏览小红书笔记挑选合适的粉底液”
