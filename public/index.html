@@ -106,6 +106,17 @@
           <button id="geminiClear" class="plain" type="button" hidden>清除已保存的密钥</button>
         </div>
 
+        <div class="field" data-for="gemini">
+          <label for="geminiThinking">思考强度</label>
+          <select id="geminiThinking">
+            <option value="MINIMAL">最低：反应最快</option>
+            <option value="LOW">低</option>
+            <option value="MEDIUM">中（默认）</option>
+            <option value="HIGH">高：想得最久</option>
+          </select>
+          <p class="hint">低、中、高档会边想边说进度，反应也更慢。</p>
+        </div>
+
         <div class="field" data-for="higgs">
           <label for="bosonKey">Boson API Key</label>
           <div class="key-row">
@@ -114,6 +125,15 @@
           </div>
           <p id="bosonResult" class="key-result" role="status" hidden></p>
           <button id="bosonClear" class="plain" type="button" hidden>清除已保存的密钥</button>
+        </div>
+
+        <div class="field" data-for="higgs">
+          <label for="higgsThinking">思考强度</label>
+          <select id="higgsThinking">
+            <option value="on">开（默认）：先想再做</option>
+            <option value="off">关：不想，直接做</option>
+          </select>
+          <p class="hint">Higgs 只有开和关，没有更细的档位。</p>
         </div>
 
         <div class="field">

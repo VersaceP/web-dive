@@ -32,6 +32,8 @@ const LOCAL_QUIET_MS = 1200;
 const DECIDE_TIMEOUT_MS = Number(process.env.DECIDE_TIMEOUT_MS) || 1500;
 // 任务进行中这么久没有任何动静，就结束它。
 const STALL_MS = Number(process.env.STALL_MS) || 20000;
+// Gemini 低、中、高思考档会安静地想很久，不能当成卡住。
+const DEEP_STALL_MS = STALL_MS * 3;
 // 说得够长的一句话基本不会是噪音：识别文字没到也先回应，不用等满。
 const LONG_SPEECH_MS = 1000;
 const LONG_DECIDE_MS = Math.min(300, DECIDE_TIMEOUT_MS);
@@ -60,6 +62,8 @@ const HOLD_MS = Number(process.env.HOLD_MS) || 1500;
 // 上下文到这么多 tokens 就交接一次。比压缩线（10 万）早 2 万，又比压缩后留下的（4 万）少，交接一定留得住。
 const HANDOVER_TOKENS = 80000;
 const OUTPUT_BYTES_PER_MS = 48; // 24kHz 单声道 PCM16
+// 结果播完这么久没有新的需求，就算会话停了，把运行记录写成文件。时长是用户定的。
+const IDLE_MS = Number(process.env.IDLE_MS) || 3000;
 
 const baseName = (file) => String(file || '').split(/[\\/]/).pop();
 // 结果里有这些，说明读到了新内容，接下来值得想一想。
@@ -214,6 +218,7 @@ class ClientSession {
     this.doneAt = 0;
     this.lastEnd = '';
     this.quietTimer = null;
+    this.idleTimer = null;
     this.handover = new Handover();
     this.freshContext();
     this.send({ type: 'hello', ...settings.publicView(this.ctx.settings()) });
@@ -229,7 +234,10 @@ class ClientSession {
   logReply(ending = '') {
     const text = this.replyText.trim();
     this.replyText = '';
-    if (text && !this.narrating) this.handover.replied(this.taskCount, text);
+    if (text && !this.narrating) {
+      this.handover.replied(this.taskCount, text);
+      this.ctx.runs?.model(text, { before: this.said.map(({ text: said }) => said).join(' '), cut: Boolean(ending) });
+    }
     if (text) this.log(`模型：${maskSpoken(text, this.said.map(({ text: said }) => said).join(' '))}${this.narrating ? '（旁白，没有播）' : ending}`);
   }
 
@@ -286,6 +294,7 @@ class ClientSession {
   // ---------- 任务的开始和结束 ----------
 
   startTask(source, lastSpeechAt = Date.now()) {
+    clearTimeout(this.idleTimer);
     this.taskCount += 1;
     this.task = { id: this.taskCount, source, lastSpeechAt, startedAt: lastSpeechAt, said: '', steps: 0, tokensIn: 0, tokensOut: 0, toolMs: 0, firstOutputAt: 0, nudges: 0, retries: 0, reconnected: false, seen: new Set(), repeats: 0 };
     this.answered = true;
@@ -303,12 +312,31 @@ class ClientSession {
     this.logReply(reason === 'stopped' ? '…（按了停止）' : '…（没说完）');
     const { id, steps, lastSpeechAt, toolMs, tokensIn, tokensOut } = this.task;
     this.handover.ended(id, reason);
+    this.ctx.runs?.ended(reason);
     this.task = null;
+    this.watchIdle();
     const totalMs = Math.max(0, at - lastSpeechAt);
     // 网页操作之外的时间都是在等模型：一眼就能看出慢在哪边。
     const modelMs = Math.max(0, totalMs - toolMs);
     this.log(`任务结束：${reason}，${steps} 步，用时 ${totalMs}ms（等模型 ${modelMs}ms，操作网页 ${toolMs}ms）${tokensIn ? `，token 输入 ${tokensIn}、输出 ${tokensOut}` : ''}`);
     this.send({ type: 'task', state: 'end', id, reason, steps, totalMs, toolMs, modelMs });
+  }
+
+  // ---------- 会话停下来以后，写运行记录 ----------
+
+  // 从声音播完算起，3 秒内没有新的需求就写。
+  watchIdle() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      if (this.task || this.deciding || this.speaking || this.calls.size) return;
+      if (this.playingUntil + IDLE_MS > Date.now() + 50) this.watchIdle();
+      else this.saveRun();
+    }, Math.max(0, this.playingUntil - Date.now()) + IDLE_MS);
+  }
+
+  saveRun(options) {
+    const saved = this.ctx.runs?.save(options);
+    if (saved) this.log(`运行记录已保存：${saved.folder}，新增 ${saved.lines} 条`);
   }
 
   // ---------- 对话太长时的交接（Gemini） ----------
@@ -391,7 +419,7 @@ class ClientSession {
   touch(waitMs) {
     clearTimeout(this.quietTimer);
     if (!this.task) return;
-    const usual = !this.live?.hasVad ? STALL_MS : this.responding ? HANG_MS : this.expecting ? REPLY_LATE_MS : STALL_MS;
+    const usual = !this.live?.hasVad ? (this.live?.deep ? DEEP_STALL_MS : STALL_MS) : this.responding ? HANG_MS : this.expecting ? REPLY_LATE_MS : STALL_MS;
     this.quietTimer = setTimeout(() => {
       const busy = this.deciding || [...this.calls.values()].some((entry) => entry.running);
       if (busy) this.touch();
@@ -560,7 +588,9 @@ class ClientSession {
     this.task.said += text;
     this.handover.said(this.task.id, this.task.said);
     this.said = [...this.said.filter(({ id }) => id !== this.task.id), { id: this.task.id, text: this.task.said }].slice(-MAX_SAID);
-    this.log(`用户：${maskSpoken(this.task.said, `${this.lastReply || ''} ${this.said.at(-2)?.text || ''}`)}`);
+    const before = `${this.lastReply || ''} ${this.said.at(-2)?.text || ''}`;
+    this.log(`用户：${maskSpoken(this.task.said, before)}`);
+    this.ctx.runs?.user(this.task.id, this.task.said, before);
     this.send({ type: 'transcript', role: 'user', text: this.task.said, final: true });
   }
 
@@ -610,6 +640,7 @@ class ClientSession {
       this.responding = false;
       this.expecting = false;
       this.send({ type: 'idle', unclear: this.lastSpeechMs >= 400 });
+      this.watchIdle();
     }
     this.maybeFinish();
   }
@@ -682,7 +713,15 @@ class ClientSession {
       return;
     }
     if (!this.live?.hasVad) {
-      if (!more) this.onRoundOver();
+      if (!more) {
+        this.onRoundOver();
+        return;
+      }
+      // 它标明还没做完：刚才说的是边想边说的进度。还没播的就不播了，任务接着算。
+      if (!this.voiced) this.hush(true);
+      this.logReply();
+      this.hush();
+      this.touch();
       return;
     }
     this.release();
@@ -729,7 +768,7 @@ class ClientSession {
   // 连续多少步没有带来任何新东西。翻页、滚动后读到了新内容就重新计数，所以正常的长任务不受影响。
   countRepeats(call, result) {
     if (!this.task) return 0;
-    const { loadMs, ...outcome } = result;
+    const { loadMs, events, ...outcome } = result;
     const step = JSON.stringify([call.name, call.args, outcome]);
     this.task.repeats = this.task.seen.has(step) ? this.task.repeats + 1 : 0;
     this.task.seen.add(step);
@@ -761,8 +800,10 @@ class ClientSession {
     let args = spoken ? { ...call.args, text: spoken } : call.args;
     if (call.name === 'press_key' && wantsEscape(this.said.at(-1)?.text || '')) args = { ...args, exact: true };
     if (spoken) shown.args = args;
+    const recorded = this.ctx.runs?.begin(shown.name, shown.args, label);
     shown = this.hidePassword(shown);
     const { image, ...result } = await this.ctx.toolRunner.execute(call.name, args);
+    recorded?.(result);
     if (spoken && result.ok) result.note = `你写的号码少了 ${spoken.length - String(call.args.text).replace(/[\s-]/g, '').length} 位，已经按用户念的填成 ${spoken}`;
     if (image && !this.live?.canSee) result.note = '图片已经存成文件。你看不到图片内容，不要猜';
     const ms = Date.now() - started;
@@ -771,7 +812,7 @@ class ClientSession {
     this.handover.step(this.task?.id ?? this.taskCount, shown.name, `${doing}${label && !doing.includes(label) ? `（${label}）` : ''}`, result);
     const handover = this.owesHandover && entry.valid ? await this.handOver() : '';
     this.calls.delete(call.id);
-    this.log(`${shown.name} ${brief(shown.args)}${label ? `（${maskNumbers(label)}）` : ''}${spoken ? '（按用户念的补全了号码）' : ''}${result.closed ? `（${result.note || '点了关闭按钮'}，关掉“${maskNumbers(result.closed)}”${result.still_open ? `，还开着“${maskNumbers(result.still_open)}”` : ''}）` : ''} ${ms}ms ${result.moved ? '（页面换了）' : ''}${typeof result.candidates === 'string' ? `（${result.candidates ? '出来了候选' : '候选里没有'}）` : ''}${result.ok === false ? `失败：${result.error}` : result.usage ? '先给出用法' : '完成'}`);
+    this.log(`${shown.name} ${brief(shown.args)}${label ? `（${maskNumbers(label)}）` : ''}${spoken ? '（按用户念的补全了号码）' : ''}${result.closed ? `（${result.note || '点了关闭按钮'}，关掉“${maskNumbers(result.closed)}”${result.still_open ? `，还开着“${maskNumbers(result.still_open)}”` : ''}）` : ''} ${ms}ms ${result.moved ? '（页面换了）' : ''}${result.new_tab ? '（开了新标签页）' : ''}${result.receipt ? `（回执 ${maskNumbers(JSON.stringify(result.receipt)).slice(0, 200)}）` : ''}${result.events ? `（通知：${result.events.map(({ event }) => event).join('、')}）` : ''}${typeof result.candidates === 'string' ? `（${result.candidates ? '出来了候选' : '候选里没有'}）` : ''}${result.ok === false ? `失败：${result.error}` : result.usage ? '先给出用法' : '完成'}`);
     this.send({ type: 'tool', phase: 'end', id: call.id, name: result.closed ? 'close_popup' : shown.name, ms, ok: result.ok !== false, detail: describe(shown.name, shown.args, label, result) });
     // 只给了用法、没有执行的，也算没做成。候选还没点，接着填下一格，前一格就会变回去。
     const unpicked = typeof result.candidates === 'string';
@@ -825,6 +866,7 @@ class ClientSession {
           systemInstruction: SYSTEM_PROMPT,
           tools: this.ctx.toolDeclarations,
           voice: config.higgsVoice,
+          thinking: config.higgsThinking,
           silenceMs: config.silenceMs,
           vadThreshold: config.vadThreshold,
         }),
@@ -841,7 +883,7 @@ class ClientSession {
         systemInstruction: SYSTEM_PROMPT,
         tools: this.ctx.toolDeclarations,
         voice: config.geminiVoice,
-        thinkingLevel: config.thinkingLevel,
+        thinkingLevel: config.geminiThinking,
         silenceMs: config.silenceMs,
       }),
     };
@@ -975,7 +1017,7 @@ class ClientSession {
     this.freshContext();
     this.failures = 0;
     this.blocked = '';
-    this.log(`${created.label} 会话已建立（${live.route === 'proxy' ? '走代理' : '直连'}）`);
+    this.log(`${created.label} 会话已建立（${live.route === 'proxy' ? '走代理' : '直连'}，思考强度：${settings.thinkingOf(this.ctx.settings()) || '默认'}）`);
     return live;
   }
 
@@ -1013,6 +1055,8 @@ class ClientSession {
     this.lastReply = '';
     this.thinkNext = false;
     this.speechEndedAt = 0;
+    this.saveRun();
+    this.ctx.runs?.end();
     this.log('开始新会话');
     this.send({ type: 'fresh' });
   }
@@ -1068,6 +1112,7 @@ class ClientSession {
   async onControl(message) {
     switch (message.type) {
       case 'mic':
+        if (this.micOn && !message.on) this.saveRun();
         this.micOn = Boolean(message.on);
         if (this.micOn) await this.ensureLive({ explicit: true });
         else this.live?.finishSpeech?.();
@@ -1119,6 +1164,9 @@ class ClientSession {
     this.live = null;
     live?.end();
     this.reset('disconnected');
+    clearTimeout(this.idleTimer);
+    this.saveRun({ last: true });
+    this.ctx.runs?.end();
   }
 }
 

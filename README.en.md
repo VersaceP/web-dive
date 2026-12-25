@@ -23,7 +23,7 @@ Web dive is a small desktop app. Tell it what you want, by voice or by typing, a
 - **Listens, talks and acts at the same time.** Change your mind while it is speaking or working, and it stops and does the new thing.
 - **Reads page structure, not screenshots.** It gets the accessibility tree from WebCross and clicks or types by element id, which is fast and precise.
 - **Keeps track of long tasks.** Before a long conversation is compressed, your own words, the steps taken and the current page are handed over to the model.
-- **Two voice models.** Gemini Live 1 is recommended and used by default. You can switch to Boson Higgs Realtime 1.5 in the settings.
+- **Two voice models.** Gemini Live 1 is recommended and used by default. You can switch to Boson Higgs Realtime 1.5 in the settings. Thinking is adjustable there too: four levels for Gemini (medium by default), on or off for Higgs (on by default).
 - **Keys stay on your computer.** They are never sent to the interface or written to the logs.
 
 ## Install
@@ -40,8 +40,8 @@ Download the file for your system from [Releases](../../releases/latest):
 
 | System | File |
 |---|---|
-| Windows 10 / 11 (64-bit) | `Web-dive-1.9.8.exe` |
-| macOS 13 or later, Apple silicon (M series) | `Web-dive-1.9.8-mac-arm64.dmg` |
+| Windows 10 / 11 (64-bit) | `Web-dive-2.0.0.exe` |
+| macOS 13 or later, Apple silicon (M series) | `Web-dive-2.0.0-mac-arm64.dmg` |
 
 - **Windows:** a portable app, just double-click it. It is not code-signed, so if SmartScreen appears the first time, choose "More info", then "Run anyway".
 - **macOS:** Apple silicon only; Intel Macs are not supported. Open the dmg and drag Web dive to Applications. The app is not notarized by Apple, so macOS blocks it the first time. Go to System Settings, Privacy & Security, and choose "Open Anyway".
@@ -81,7 +81,8 @@ The voice services are run by Google and Boson and are billed at their rates. If
 
 - Your voice, your text and the page content it reads are sent to the voice model provider you choose.
 - Keys and settings are stored on your computer: `%APPDATA%\Web dive` on Windows, `~/Library/Application Support/Web dive` on macOS.
-- Logs, conversation records and the last 12 pages it read are also kept only on your computer: next to the exe on Windows, in the folder above on macOS. Passwords and long numbers are logged only as a character count, but the logs do contain what you said and pages you visited, so check them before sharing.
+- Logs, conversation records, run records and the last 12 pages it read are also kept only on your computer: next to the exe on Windows, in the folder above on macOS. Passwords and long numbers are logged only as a character count, but the logs do contain what you said and pages you visited, so check them before sharing.
+- The `Web dive 运行记录` folder keeps every step and the raw page content for each session, so you can hand it to Claude Code or Codex to write WebCross workflows. Doing so also sends that page content to their provider.
 - Check payments and orders yourself before you confirm them.
 
 ## Run from source
@@ -103,7 +104,7 @@ npm run dist:win    # portable Windows app; works on Windows, macOS and Linux
 npm run dist:mac    # macOS dmg for Apple silicon; only works on macOS
 ```
 
-Pushing a tag that starts with `v`, such as `v1.9.8`, makes GitHub Actions build the installers for both systems and attach them to a release.
+Pushing a tag that starts with `v`, such as `v2.0.0`, makes GitHub Actions build the installers for both systems and attach them to a release.
 
 ### Layout
 

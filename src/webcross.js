@@ -133,7 +133,20 @@ class WebCrossClient extends EventEmitter {
     return this.socket ? 'WebSocket' : 'HTTP';
   }
 
+  // watch：每个动作和它的结果都交给运行记录一份。
   async call(tool, args = {}) {
+    const done = this.watch?.(tool, args);
+    try {
+      const data = await this.run(tool, args);
+      done?.({ data });
+      return data;
+    } catch (err) {
+      done?.({ err });
+      throw err;
+    }
+  }
+
+  async run(tool, args) {
     const limit = SLOW_CALL.test(tool) ? this.timeoutMs : Math.min(this.timeoutMs, CALL_MS);
     // 连接、注册、操作合起来不超过这么久。
     const until = Date.now() + limit;

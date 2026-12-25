@@ -12,6 +12,8 @@ const { ClientSession } = require('./session');
 const settings = require('./settings');
 const { checkBoson, checkGemini } = require('./keycheck');
 const { createTools } = require('./tools');
+const { RunLog } = require('./runlog');
+const { version } = require('../package.json');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -85,6 +87,17 @@ function start({ port = Number(process.env.PORT) || 8787, host } = {}) {
 
   const client = new WebCrossClient({ timeoutMs: 20000, port: () => settings.resolve().webcrossPort });
   const tools = createTools(new Browser({ client }));
+  const runs = new RunLog({
+    isSecret: tools.isSecret,
+    about: () => {
+      const config = settings.resolve();
+      return { app: `Web dive ${version}`, model: settings.PROVIDERS[config.provider].label, thinking: settings.thinkingOf(config) };
+    },
+  });
+  client.watch = (tool, args) => runs.action(tool, args);
+  client.on('event', (name, payload) => runs.event(name, payload));
+  // 直接关掉程序时，把还没写的写完。
+  process.once('exit', () => runs.save({ last: true }));
   const clients = new Set();
 
   // 保存设置后，所有已连接的界面都切换到新的语音模型。
@@ -177,6 +190,7 @@ function start({ port = Number(process.env.PORT) || 8787, host } = {}) {
       settings: settings.resolve,
       toolDeclarations: tools.declarations,
       toolRunner: tools,
+      runs,
     });
     clients.add(session);
     session.log('对话界面已连接');

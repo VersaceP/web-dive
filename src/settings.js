@@ -41,6 +41,11 @@ function maskKey(key) {
 // 说话检测灵敏度对应的 Boson VAD 门槛，0 到 1，越低越灵敏。normal 就是 Boson 的默认值 0.85。
 // 1.3.0 和 1.4.0 默认 0.5，太容易被噪音触发，所以换了设置项的名字，不沿用旧的 vadThreshold。
 const VAD_LEVELS = { high: 0.5, normal: 0.85, low: 0.93 };
+// 思考强度，照两家官方文档的档位，第一次用时 Gemini 选中档，Higgs 打开。Gemini 的 MINIMAL 最快，和不带这个参数一样；Higgs 只有开和关。
+const THINKING = { gemini: ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'], higgs: ['on', 'off'] };
+const THINKING_DEFAULT = { gemini: 'MEDIUM', higgs: 'on' };
+const pickThinking = (who, ...values) => values.find((value) => THINKING[who].includes(value)) || THINKING_DEFAULT[who];
+
 function clampThreshold(value) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? Math.min(Math.max(number, 0.05), 0.99) : null;
@@ -76,7 +81,8 @@ function resolve() {
     geminiVoice: process.env.VOICE || 'Puck',
     // 留空时不在会话配置里指定音色，由服务端使用默认音色 mary，也就不会触发服务端的音色校验。
     higgsVoice: String(process.env.BOSON_VOICE || '').trim(),
-    thinkingLevel: (process.env.THINKING_LEVEL || '').trim().toUpperCase(),
+    geminiThinking: pickThinking('gemini', saved.geminiThinking, (process.env.THINKING_LEVEL || '').trim().toUpperCase()),
+    higgsThinking: pickThinking('higgs', saved.higgsThinking),
     // 停顿多久算说完。太短会把一句话切成几段，每一段都被当成新的指令。
     silenceMs: Number(process.env.SILENCE_MS) || 500,
     // 用户选的麦克风名称，空字符串表示跟随系统默认设备。设备 id 每次启动都会变，所以按名称记。
@@ -88,6 +94,10 @@ function resolve() {
     vadThreshold: VAD_LEVELS[saved.vadLevel] ?? clampThreshold(process.env.BOSON_VAD_THRESHOLD) ?? VAD_LEVELS.normal,
   };
 }
+
+// 日志和运行记录里写明用的是哪一档，方便比较。
+const THINKING_LABELS = { MINIMAL: '最低', LOW: '低', MEDIUM: '中', HIGH: '高', on: '开', off: '关' };
+const thinkingOf = (config) => THINKING_LABELS[config.provider === 'higgs' ? config.higgsThinking : config.geminiThinking];
 
 // 每个服务上次连接成功的线路（直连或代理），重启后继续沿用。
 function loadRoutes() {
@@ -106,6 +116,8 @@ function save(patch) {
   const next = { ...current };
   if (patch.provider && PROVIDERS[patch.provider]) next.provider = patch.provider;
   if (VAD_LEVELS[patch.vadLevel]) next.vadLevel = patch.vadLevel;
+  if (THINKING.gemini.includes(patch.geminiThinking)) next.geminiThinking = patch.geminiThinking;
+  if (THINKING.higgs.includes(patch.higgsThinking)) next.higgsThinking = patch.higgsThinking;
   if (typeof patch.micLabel === 'string') next.micLabel = patch.micLabel.slice(0, 200);
   if (typeof patch.bargeIn === 'boolean') next.bargeIn = patch.bargeIn;
   if (patch.webcrossPort !== undefined) {
@@ -135,10 +147,12 @@ function publicView(settings) {
     bosonKeyHint: maskKey(settings.bosonApiKey),
     bosonKeyLooksWrong: Boolean(settings.bosonApiKey) && !settings.bosonApiKey.startsWith('bai-'),
     webcrossPort: settings.webcrossPort,
+    geminiThinking: settings.geminiThinking,
+    higgsThinking: settings.higgsThinking,
     vadLevel: settings.vadLevel,
     micLabel: settings.micLabel,
     bargeIn: settings.bargeIn,
   };
 }
 
-module.exports = { resolve, save, publicView, validPort, PROVIDERS, loadRoutes, saveRoute, cleanKey, maskKey, FILE };
+module.exports = { resolve, save, publicView, thinkingOf, validPort, PROVIDERS, loadRoutes, saveRoute, cleanKey, maskKey, FILE };

@@ -2,6 +2,7 @@
 
 const { ENTRY_TOOL } = require('./actions');
 const { isCut } = require('./page');
+const { explain } = require('./receipt');
 
 const SEARCH_URL = 'https://www.baidu.com/s?ie=utf-8&wd=';
 
@@ -198,14 +199,24 @@ function createTools(browser) {
       const node = browser.nodeOf(ref);
       return Boolean(node && browser.view.isPassword(node));
     },
+    // 密码和验证码，都不能写进运行记录。
+    isSecret(ref) {
+      const node = browser.nodeOf(ref);
+      if (!node) return /passw|pwd|captcha|otp/i.test(String(ref ?? ''));
+      return browser.view.isPassword(node) || /验证码|动态码|校验码|captcha|one-time/i.test(`${browser.view.label(node)} ${node.attrs.placeholder || ''} ${node.attrs.autocomplete || ''}`);
+    },
     async execute(name, args = {}) {
       const tool = TOOL_DEFINITIONS.find((item) => item.name === name);
       if (!tool) return { ok: false, error: `未知工具：${name}` };
+      let result;
       try {
-        return await tool.run(browser, args);
+        result = await tool.run(browser, args);
       } catch (err) {
-        return { ok: false, error: err.message || String(err) };
+        result = explain(err);
       }
+      // 这期间 WebCross 主动说的事，例如弹出了对话框、下载好了。
+      const events = await browser.news();
+      return events.length ? { ...result, events } : result;
     },
   };
 }

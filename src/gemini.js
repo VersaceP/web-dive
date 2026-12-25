@@ -35,6 +35,8 @@ class LiveSession extends EventEmitter {
     this.tools = tools;
     this.voice = voice;
     this.thinkingLevel = thinkingLevel;
+    // 低、中、高档：在后台边想边做，每说完一句就结束一轮，全部做完才标 IDLE。
+    this.deep = ['LOW', 'MEDIUM', 'HIGH'].includes(thinkingLevel);
     this.silenceMs = silenceMs;
     this.ws = null;
     this.state = 'idle';
@@ -66,13 +68,14 @@ class LiveSession extends EventEmitter {
       responseModalities: ['AUDIO'],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.voice } } },
     };
-    if (this.thinkingLevel) generationConfig.thinkingConfig = { thinkingLevel: this.thinkingLevel };
+    if (this.deep) generationConfig.thinkingConfig = { thinkingLevel: this.thinkingLevel };
     return {
       setup: {
         model: `models/${this.model}`,
         systemInstruction: { parts: [{ text: this.systemInstruction }] },
         generationConfig,
-        tools: [{ functionDeclarations: this.tools }],
+        // 这几档只收异步的工具，官方要求每个都写明。
+        tools: [{ functionDeclarations: this.deep ? this.tools.map((tool) => ({ ...tool, behavior: 'NON_BLOCKING' })) : this.tools }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         realtimeInputConfig: {
@@ -213,9 +216,9 @@ class LiveSession extends EventEmitter {
 
   // 操作一做完，结果马上交。模型可以边操作边说话，默认要等它说完才理会结果；
   // 所以它正在说话时带上 INTERRUPT：停下没说完的话，立刻接着做。还有别的步骤没做完（reply 为 false）就先不打断。
-  // 用户已经叫停的（quiet）带上 SILENT：只让它知道，不请它继续。思考档不是默认时，官方不支持这两种。
+  // 用户已经叫停的（quiet）带上 SILENT：只让它知道，不请它继续。低、中、高档不支持这两种，带上会报错。
   sendToolResponses(responses, { reply = true, quiet = false } = {}) {
-    const able = ['', 'MINIMAL'].includes(this.thinkingLevel || '');
+    const able = !this.deep;
     const cut = able && reply && !quiet && this.speaking && !this.dropping;
     const scheduling = cut ? 'INTERRUPT' : able && quiet ? 'SILENT' : '';
     if (!quiet) this.owed = true;

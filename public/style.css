@@ -940,6 +940,12 @@ svg {
   overflow-wrap: anywhere;
 }
 
+.hint {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
 .key-result.ok {
   color: #7fd6a4;
 }

@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { explain } = require('./receipt');
 
 const TEXT_LIMIT = 4000;
 const LIST_LIMIT = 20;
@@ -321,7 +322,7 @@ async function runAction(browser, call) {
   try {
     return await action.run(browser, args);
   } catch (err) {
-    return { ok: false, error: err.message || String(err), usage: usage(action) };
+    return { ...explain(err), usage: usage(action) };
   }
 }
 

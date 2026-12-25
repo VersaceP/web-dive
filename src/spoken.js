@@ -33,9 +33,13 @@ function fullNumber(typed, said) {
   return null;
 }
 
+// 2027-01-31 这样的日期不是号码。
+const DATE = /((?<![\d-])20\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])(?!\d|-\d))/;
+
 // 写日志用：手机号、卡号只记位数。
 function maskNumbers(text) {
-  return String(text).replace(GAP, '').replace(LONG_RUN, (run) => `<${run.length} 位数字>`);
+  const hide = (part) => part.replace(GAP, '').replace(LONG_RUN, (run) => `<${run.length} 位数字>`);
+  return String(text).split(DATE).map((part, i) => (i % 2 ? part : hide(part))).join('');
 }
 
 const SECRET = /密码|口令|password/i;

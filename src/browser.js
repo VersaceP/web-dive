@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const { WebCrossClient, WebCrossError } = require('./webcross');
 const { savePage } = require('./pagelog');
 const { PageView, SLICE_CHARS } = require('./page');
+const { NEWS, clean, explain, outcome } = require('./receipt');
 
 const FLEET_NAME = '语音演示';
 // 读到的内容少于这么多行，多半是页面还没加载完，再读一次。
@@ -24,6 +25,10 @@ const CANDIDATES_MS = 200;
 // 会出候选的是城市、车站、人名这类短词。号码、邮箱、网址、日期不用等。
 const MAY_SUGGEST = /^(?=.*\p{L})[^\d@:/\n]{1,20}$/u;
 const NODE_ID = /^n_[0-9a-f]{16}(?:[0-9a-f]{16})?$/;
+// 没来得及告诉模型的通知，最多留这么多条。
+const NEWS_LIMIT = 12;
+// 核对通知是不是自己这个窗口的，最多等这么久。
+const NEWS_WAIT_MS = 800;
 
 // 模型有时会把方括号、引号也抄进来。
 const bare = (ref) => String(ref ?? '').trim().replace(/^[[("'#]+|[\])"']+$/g, '');
@@ -36,8 +41,22 @@ const hostOf = (url) => {
   }
 };
 
-// 写明是哪个网址打不开，模型才看得出是不是自己写错了。
-const cantOpen = (url) => `打不开 ${url || '这个网页'}，网络不通或网址不对`;
+// 写明是哪个网址打不开，模型才看得出是不是自己写错了。WebCross 说了原因就带上。
+const because = (failure) => {
+  const why = [failure?.kind, failure?.code, failure?.message].filter(Boolean).join(' ');
+  return why ? `（${why}）` : '';
+};
+const cantOpen = (url, failure) => `打不开 ${url || '这个网页'}，网络不通或网址不对${because(failure)}`;
+// 输入框那一行里的 value 是填之前的，填完再给会像没填进去。
+const withoutValue = (line) => line.replace(/(?<=[{,])value="(?:[^"\\]|\\.)*",?/g, '').replace(/,(?=\})/g, '').replace(/ (?:state|attrs)\{\}/g, '');
+
+// 网页弹出了对话框：写明内容、种类和怎么回应。
+const dialogFacts = ({ message, type, defaultValue }) => ({
+  dialog: message || '',
+  ...(type ? { dialog_type: type } : {}),
+  ...(defaultValue ? { default_value: defaultValue } : {}),
+  note: /^file|^directory/.test(type || '') ? '网页弹出了选文件的窗口：用 page_handle_dialog，在 files 里写文件路径；不需要就取消' : '网页弹出了对话框：按 Enter 确定，按 Escape 取消',
+});
 
 class Browser {
   constructor({ client = new WebCrossClient(), fleetName = FLEET_NAME } = {}) {
@@ -60,6 +79,14 @@ class Browser {
     this.openers = new Map();
     this.dialog = null;
     this.dialogType = '';
+    // 各标签页还开着的对话框。
+    this.dialogs = new Map();
+    // WebCross 主动说的、还没告诉模型的事；told 是模型已经知道的，不重复说。
+    this.unread = [];
+    this.told = new Set();
+    // 自己这个窗口里的标签页，和它们的标题。
+    this.mine = new Set();
+    this.names = new Map();
     // 正在离开的网址：返回、前进已经发出，还没确认换过去。
     this.leaving = null;
     // WebCross 的下载编号很长，模型抄不对，换成 d1 这样的短编号。
@@ -71,12 +98,67 @@ class Browser {
     client.on?.('event', (name, payload) => this.heard(name, payload));
   }
 
-  heard(name, { pageId, inPage } = {}) {
+  heard(name, payload = {}) {
+    const { pageId, inPage } = payload;
+    if (pageId && (payload.title || payload.url)) this.names.set(pageId, payload.title || payload.url);
+    if (/^Page\.dialog/.test(name)) this.heardDialog(name, payload);
+    // 还没有自己的窗口时，说的都是用户自己开的网页。
+    if (this.fleetId && NEWS.test(name)) this.unread = [...this.unread, { name, payload }].slice(-NEWS_LIMIT);
     if (!pageId) return;
     if (/^Page\.(?:loaded|loadFailed|crashed)$/.test(name)) this.loadedAt.set(pageId, Date.now());
     else if (name === 'Page.navigate' && inPage === false) this.movedAt.set(pageId, Date.now());
     else return;
     for (const wake of this.wakers) wake();
+  }
+
+  // 对话框可能在动作做完以后才弹出来，也可能被用户自己关掉。
+  heardDialog(name, { pageId, dialog, dialogId }) {
+    const id = dialogId || dialog?.id;
+    if (!pageId || !id) return;
+    if (name === 'Page.dialogOpened') {
+      if (this.told.has(`closed ${id}`)) return;
+      this.dialogs.set(pageId, { ...dialog, id });
+    } else {
+      this.told.add(`closed ${id}`);
+      if (this.dialogs.get(pageId)?.id === id) this.dialogs.delete(pageId);
+      if (this.dialog === id) this.dialog = null;
+    }
+    if (pageId === this.pageId && this.dialogs.has(pageId)) this.facing(this.dialogs.get(pageId));
+  }
+
+  facing(dialog) {
+    this.dialog = dialog?.id || null;
+    this.dialogType = dialog?.type || '';
+  }
+
+  // 上一步之后 WebCross 主动说的事，跟着这一步的结果交给模型。
+  async news() {
+    const heard = this.unread.splice(0);
+    if (!heard.length || !this.fleetId) return [];
+    const unsure = heard.some(({ payload }) => payload.pageId && !payload.fleetId && !this.mine.has(payload.pageId));
+    if (unsure) await Promise.race([this.listTabs().catch(() => null), sleep(NEWS_WAIT_MS)]);
+    return heard.map((item) => this.newsOf(item)).filter(Boolean);
+  }
+
+  newsOf({ name, payload }) {
+    const { pageId, fleetId, downloadId, dialog, ...rest } = payload;
+    const facts = clean(rest);
+    const said = typeof facts === 'string' ? { info: facts } : facts;
+    if (fleetId ? fleetId !== this.fleetId : pageId ? !this.mine.has(pageId) : !downloadId) return null;
+    const current = pageId === this.pageId;
+    const about = pageId && !rest.url && !rest.title && this.names.get(pageId) ? { tab: this.names.get(pageId) } : {};
+    if (name === 'Page.open') {
+      // 自己开的、点开以后已经换过去的，模型都知道了。
+      if (current || this.told.has(`open ${pageId}`)) return null;
+      return { event: name, ...said, note: '开了一个新标签页，现在操作的还是原来那一页' };
+    }
+    if (name === 'Page.close' && this.told.has(`close ${pageId}`)) return null;
+    if (name === 'Page.dialogOpened') {
+      const id = payload.dialogId || dialog?.id;
+      if (this.told.has(`open ${id}`) || this.told.has(`closed ${id}`)) return null;
+      return { event: name, ...(current ? {} : about), ...dialogFacts(dialog || rest) };
+    }
+    return { event: name, ...(downloadId ? { id: this.short('d', downloadId) } : {}), ...about, ...(current ? { current } : {}), ...said };
   }
 
   // 等一会儿；页面有动静就提前结束。
@@ -181,7 +263,7 @@ class Browser {
         if (patience) state = (await this.waitReady(await this.ensurePage(), null, patience)) || state;
       }
       if (state.status === 'failed' || state.status === 'crashed') {
-        throw new Error(state.failure?.kind === 'network' ? cantOpen(state.url) : '网页打不开或已经崩溃，重新打开试试');
+        throw new Error(state.failure?.kind === 'network' ? cantOpen(state.url, state.failure) : `网页打不开或已经崩溃${because(state.failure)}，重新打开试试`);
       }
       const loading = Boolean(state.status) && state.status !== 'ready';
       const last = !loading || Date.now() - started > LOAD_LIMIT_MS;
@@ -215,6 +297,8 @@ class Browser {
     const view = new PageView(raw, { pageId: this.pageId, url: state.url || '', title: state.title || '' });
     view.version = tree.version || /^# meta .*\bversion=(v_\w+)/.exec(raw)?.[1] || '';
     for (const { id } of view.nodes) this.known.set(id, this.pageId);
+    // WebCross 说这次没读全时，把它写的原因留着。
+    if (tree.completeness && tree.completeness !== 'complete') view.incomplete = clean(tree.limitations) || tree.completeness;
     view.pending = tree.freshness === 'pending' || tree.pendingChanges === true;
     return view;
   }
@@ -244,13 +328,18 @@ class Browser {
     return this.view;
   }
 
+  // 没读全，或者页面还在变：WebCross 说了，就让模型也知道。
+  gaps({ incomplete, pending }) {
+    return { ...(incomplete ? { incomplete } : {}), ...(pending ? { still_changing: true } : {}) };
+  }
+
   // 原文的某一片。
   async read(part = 1) {
     const view = await this.look(part);
     const { url, title, raw } = view;
     const { text, part: shown, parts, range } = view.slice(part);
     savePage({ url, title, shown: text, part: shown, parts, raw });
-    const result = { title, url, slice: range, page: text };
+    const result = { title, url, slice: range, page: text, ...this.gaps(view) };
     if (!view.count()) result.note = '页面上没有读到内容，可能还在加载。过一会儿再读一次；还是没有就如实告诉用户';
     return result;
   }
@@ -261,7 +350,7 @@ class Browser {
     const { url, title, raw } = view;
     const { text, found, missing, part: shown, parts } = view.find({ words, roles, before, after, part });
     savePage({ url, title, shown: `查找：${[...words, ...roles].join('、')}（前 ${before} 行，后 ${after} 行）\n${text}`, part: shown, parts, raw });
-    const result = { ...(found ? { found } : {}), matches: text };
+    const result = { ...(found ? { found } : {}), matches: text, ...this.gaps(view) };
     if (parts > 1) result.more = `内容太多，这是第 ${shown} 段，共 ${parts} 段。用 part 看下一段，或者把词写得更准、少要几行`;
     if (missing.length) result.missing = `没有找到${missing.join('、')}。换个短一点的词，或者用 role 列出一类元素`;
     return result;
@@ -364,20 +453,28 @@ class Browser {
     }
     const dialog = result?.dialog || result?.blockingInteractions?.dialogs?.[0];
     if (dialog) {
+      this.facing(dialog);
       this.dialog = dialog.id || true;
-      this.dialogType = dialog.type || '';
-      const file = /^file|^directory/.test(this.dialogType);
-      return { ok: true, dialog: dialog.message || '', note: file ? '网页弹出了选文件的窗口：用 page_handle_dialog，在 files 里写文件路径；不需要就取消' : '网页弹出了对话框：按 Enter 确定，按 Escape 取消' };
+      if (dialog.id) this.told.add(`open ${dialog.id}`);
+      return { ok: true, ...dialogFacts(dialog) };
     }
     const opened = result?.openedPages?.[0];
     if (opened?.pageId) {
       // 开在了新标签页里：之后都在新的那一页上操作。
       this.openers.set(opened.pageId, this.pageId);
+      for (const page of result.openedPages) this.owns(page.pageId);
       this.pageId = opened.pageId;
       this.view = null;
       this.bringToFront(opened.pageId);
+      return { ...outcome(result), new_tab: result.openedPages.map((page) => page.title || page.url || '空白页').join('\n'), note: '开了新标签页，现在操作的是它。原来那一页的编号在这里不能用' };
     }
-    return { ok: true };
+    return outcome(result);
+  }
+
+  // 自己开的标签页，模型已经知道了。
+  owns(pageId) {
+    this.mine.add(pageId);
+    this.told.add(`open ${pageId}`);
   }
 
   // 操作的时候页面跳走了：说清楚已经做了，免得模型以为没成，又点一次或者去刷新。
@@ -396,6 +493,7 @@ class Browser {
     const opener = this.pageId;
     const { pageId } = await this.client.call('page_create', { fleetId: await this.ensureFleet(), ...(url ? { url } : {}) });
     if (opener) this.openers.set(pageId, opener);
+    this.owns(pageId);
     this.pageId = pageId;
     this.view = null;
     return pageId;
@@ -417,7 +515,7 @@ class Browser {
       await this.client.call('page_navigate', { pageId, url, purpose: `打开网页 ${hostOf(url)}` });
     }
     const [state] = await Promise.all([this.waitReady(pageId, before, PATIENCE_MS * 2, started), this.bringToFront(pageId)]);
-    if (state?.status === 'failed' || state?.status === 'crashed') throw new Error(cantOpen(url));
+    if (state?.status === 'failed' || state?.status === 'crashed') throw new Error(cantOpen(url, state.failure));
     this.lastSeenUrl = state?.url || url;
     // 等了几秒还没出来，不能说已经打开。
     const loading = state?.status !== 'ready';
@@ -450,7 +548,7 @@ class Browser {
 
   // 被挡住了，没有点到：把挡在上面的那一块原样给模型，它才知道接下来该填里面的，还是先关掉。
   async covered(target, err) {
-    const result = { ok: false, error: err.message };
+    const result = explain(err);
     const view = await this.glance().catch(() => null);
     const cover = view?.coverOf(view.byId.get(target.id));
     if (!cover) return result;
@@ -470,17 +568,28 @@ class Browser {
     if (!clicked.ok || clicked.dialog) return clicked;
     if (clicked.moved) return { ok: false, stale: true, error: '点输入框的时候页面换了，没有填。用 find 重新找' };
     const enter = () => this.act((pageId) => this.client.call('input_press', { pageId, key: 'Enter', purpose: '按回车提交输入' }));
+    const seen = this.view;
+    let typed = {};
     let result = await this.act(async (pageId) => {
       // 刚才那一下可能点在已有文字的中间，接着写之前先把光标移到末尾。
       if (!clear) await this.client.call('input_press', { pageId, key: 'End', modifiers: ['Control'], purpose: '把光标移到末尾' });
-      return this.client.call('input_type', { pageId, ...target, text, clear, delayMs: 0, purpose: '在输入框里填写文字' });
+      typed = await this.client.call('input_type', { pageId, ...target, text, clear, delayMs: 0, purpose: '在输入框里填写文字' });
+      return typed;
     });
     if (!result.ok || result.dialog || result.moved) return result;
     const found = suggests ? await this.suggested(target.id, text, before).catch(() => null) : null;
+    // WebCross 说填进去了几个字；和要填的不一样时，写明实际填的。填完又读过页面的，给现在那一行。
+    const now = this.view !== seen && this.view?.byId.get(target.id);
+    const into = now ? this.view.line(now) : line && withoutValue(line);
+    const filled = {
+      ...(typed?.length >= 0 ? { typed_chars: typed.length } : {}),
+      ...(typeof typed?.typed === 'string' && typed.typed !== text && !(field && seen.isPassword(field)) ? { typed: typed.typed } : {}),
+      ...(into ? { into } : {}),
+    };
     // 有一模一样的候选就不按回车：回车选中的是列表里的第一个，不一定是它（深圳变成了北京北）。
     if (submit && !found?.exact) result = await enter();
     // 说清楚填到了哪一行，模型才不会把搜索框说成登录框。
-    return { ...result, ...(result.ok && line ? { into: line } : {}), ...(result.ok && !result.moved && found && !(submit && !found.exact) ? found.result : {}) };
+    return { ...result, ...(result.ok ? filled : {}), ...(result.ok && !result.moved && found && !(submit && !found.exact) ? found.result : {}) };
   }
 
   // 边填边出候选的输入框（车站、城市），字填进去不算选上，要点中候选才行。把候选那几行原样给模型。
@@ -548,6 +657,8 @@ class Browser {
   answerDialog(answer) {
     const { dialog } = this;
     this.dialog = null;
+    this.dialogs.delete(this.pageId);
+    if (typeof dialog === 'string') this.told.add(`closed ${dialog}`);
     const args = { ...answer, purpose: answer.accept ? '确定网页对话框' : '取消网页对话框' };
     if (typeof dialog === 'string') args.dialogId = dialog;
     return this.act((pageId) => this.client.call('page_handle_dialog', { pageId, ...args }));
@@ -577,15 +688,17 @@ class Browser {
     this.actedAt = Date.now();
     if (moved?.navigationStarted !== false) {
       this.leaving = from?.url || null;
-      return { ok: true };
+      const { title, url } = moved?.destination || {};
+      return { ok: true, ...(title || url ? { to: [title, url].filter(Boolean).join(' ') } : {}) };
     }
     // 新标签页没有上一页：回到打开它的那一页。
     const opener = back && this.openers.get(pageId);
     if (!opener) return { ok: false, error: back ? '没有上一页可以返回' : '没有下一页可以前进' };
     this.pageId = opener;
     this.view = null;
+    this.facing(this.dialogs.get(opener));
     await this.bringToFront(opener);
-    return { ok: true };
+    return { ok: true, ...(this.names.get(opener) ? { to: this.names.get(opener) } : {}), note: '这个标签页没有上一页，回到了打开它的那一页' };
   }
 
   // ---------- 标签页 ----------
@@ -593,6 +706,10 @@ class Browser {
   async listTabs() {
     const listed = await this.client.call('page_list', { fleetId: await this.ensureFleet() });
     const pages = Array.isArray(listed) ? listed : listed?.pages || listed?.items || [];
+    for (const { pageId, title, url } of pages) {
+      this.mine.add(pageId);
+      if (title || url) this.names.set(pageId, title || url);
+    }
     return pages
       .filter((page) => page.pageId && !/clos/i.test(page.lifecycle || ''))
       .map((page, i) => ({ id: page.pageId, position: i + 1, title: page.title && page.title !== page.url ? page.title : '', url: page.url || '', current: page.pageId === this.pageId }));
@@ -634,7 +751,9 @@ class Browser {
       return { ok: false, error: found.length ? '有几个标签页都对得上，没有关。用序号指定要关哪一个' : '没有找到这个标签页，没有关。从下面选一个，用序号再试', tabs: this.showTabs(tabs) };
     }
     const [tab] = found;
+    this.told.add(`close ${tab.id}`);
     const result = await this.client.call('page_close', { pageId: tab.id, purpose: '用户要求关闭这个标签页' });
+    if (result?.closed === false) this.told.delete(`close ${tab.id}`);
     if (result?.closed === false) return { ok: false, error: '没有关掉，网页可能在问要不要离开。让用户在网页上确认' };
     const opener = this.openers.get(tab.id);
     this.openers.delete(tab.id);
@@ -654,7 +773,7 @@ class Browser {
   async useTab(pageId) {
     this.pageId = pageId;
     this.view = null;
-    this.dialog = null;
+    this.facing(this.dialogs.get(pageId));
     await this.bringToFront(pageId);
   }
 }

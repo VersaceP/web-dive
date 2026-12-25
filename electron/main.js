@@ -50,6 +50,7 @@ function setupLog() {
   }
   process.env.WEB_DIVE_PAGE_LOG = path.join(path.dirname(file), 'Web dive 页面记录');
   process.env.WEB_DIVE_TALK_LOG = path.join(path.dirname(file), 'Web dive 对话记录');
+  process.env.WEB_DIVE_RUN_LOG = path.join(path.dirname(file), 'Web dive 运行记录');
   for (const level of ['log', 'warn', 'error']) {
     const original = console[level].bind(console);
     console[level] = (...args) => {

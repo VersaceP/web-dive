@@ -1,7 +1,7 @@
 {
   "name": "web-dive",
   "productName": "Web dive",
-  "version": "1.9.8",
+  "version": "2.0.0",
   "private": true,
   "description": "中文语音驱动的浏览器助手演示：Gemini Live 1 / Higgs Realtime 1.5 + WebCross",
   "main": "electron/main.js",

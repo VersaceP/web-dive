@@ -21,7 +21,7 @@ Web dive 是一个桌面小程序：你用中文说（或打字）要做什么�
 - **边听、边说、边操作**：它说话或操作时，你可以随时开口改主意，它会停下来做新的。
 - **读的是页面结构，不是截图**：通过 WebCross 读取无障碍树（AXTree），按元素编号点击和输入，又快又准。
 - **长任务不忘事**：对话快满时，先把你的原话、做过的操作和当前页面交接给模型，再压缩。
-- **两种语音模型**：推荐用 Gemini Live 1（默认），也可以在设置里换成 Boson Higgs Realtime 1.5。
+- **两种语音模型**：推荐用 Gemini Live 1（默认），也可以在设置里换成 Boson Higgs Realtime 1.5。思考强度也在设置里调：Gemini 有四档，默认“中”；Higgs 只有开和关，默认开。
 - **密钥只留在本机**：不发给界面，也不写进日志。
 
 ## 下载安装
@@ -38,8 +38,8 @@ Web dive 负责听你说话和决定怎么做，真正打开和操作网页的�
 
 | 系统 | 文件 |
 |---|---|
-| Windows 10 / 11（64 位） | `Web-dive-1.9.8.exe` |
-| macOS 13 以上，Apple 芯片（M 系列） | `Web-dive-1.9.8-mac-arm64.dmg` |
+| Windows 10 / 11（64 位） | `Web-dive-2.0.0.exe` |
+| macOS 13 以上，Apple 芯片（M 系列） | `Web-dive-2.0.0-mac-arm64.dmg` |
 
 - **Windows**：便携版，双击就能用。没有代码签名，第一次打开如果出现 SmartScreen 提示，点“更多信息 → 仍要运行”。
 - **macOS**：只支持 Apple 芯片，不支持 Intel。打开 dmg，把 Web dive 拖进“应用程序”。程序没有经过 Apple 公证，第一次会被拦下；到“系统设置 → 隐私与安全性”里点“仍要打开”。
@@ -79,7 +79,8 @@ Web dive 负责听你说话和决定怎么做，真正打开和操作网页的�
 
 - 你的声音、文字和它读到的页面内容，会发送给你选择的语音模型服务商。
 - 密钥、设置保存在本机：Windows 是 `%APPDATA%\Web dive`，macOS 是 `~/Library/Application Support/Web dive`。
-- 运行日志、对话记录和最近 12 次读到的页面也只存在本机。Windows 上在 exe 旁边，macOS 上在上面那个文件夹里。密码和长号码在日志里只记字数，但里面有你说过的话和看过的网页，发给别人之前请先看一眼。
+- 运行日志、对话记录、运行记录和最近 12 次读到的页面也只存在本机。Windows 上在 exe 旁边，macOS 上在上面那个文件夹里。密码和长号码在日志里只记字数，但里面有你说过的话和看过的网页，发给别人之前请先看一眼。
+- “Web dive 运行记录”按会话保存每一步操作和当时的页面原文，可以交给 Claude Code、Codex 编写 WebCross workflow。交出去时，里面的网页内容也会发给对应的服务商。
 - 付款、提交订单这类操作，请自己核对后再确认。
 
 ## 从源码运行
@@ -101,7 +102,7 @@ npm run dist:win    # Windows 便携版，Windows、macOS、Linux 上都能打
 npm run dist:mac    # macOS dmg（Apple 芯片），只能在 macOS 上打
 ```
 
-推送 `v` 开头的标签（例如 `v1.9.8`）后，GitHub Actions 会自动打好两个系统的安装包，并放到 Releases。
+推送 `v` 开头的标签（例如 `v2.0.0`）后，GitHub Actions 会自动打好两个系统的安装包，并放到 Releases。
 
 ### 目录
 

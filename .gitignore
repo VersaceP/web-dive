@@ -6,3 +6,4 @@ config.local.json
 Web dive 日志*.txt
 Web dive 对话记录/
 Web dive 页面记录/
+Web dive 运行记录/

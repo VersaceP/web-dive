@@ -83,7 +83,7 @@ function explain(error, voice) {
 }
 
 class HiggsSession extends EventEmitter {
-  constructor({ apiKey, model, systemInstruction, tools, voice, silenceMs, vadThreshold }) {
+  constructor({ apiKey, model, systemInstruction, tools, voice, thinking, silenceMs, vadThreshold }) {
     super();
     this.apiKey = apiKey;
     this.model = model || 'higgs-realtime-1.5';
@@ -110,6 +110,8 @@ class HiggsSession extends EventEmitter {
     // 默认会先想再做（官方默认值，听指令更准）；接着做简单步骤时，单独要求这一次不思考。只有 1.5 能开关思考。
     this.askedQuick = false;
     this.canThink = this.model.startsWith('higgs-realtime-1.5');
+    // 用户在设置里关掉了思考：整个会话都不想。
+    this.neverThink = this.canThink && thinking === 'off';
     // 能不能看图：截图要直接给它看。也只有 1.5 可以。
     this.canSee = this.canThink;
     // 最近一次交给模型的工具结果，太长被退回时用来缩短重发。
@@ -135,6 +137,7 @@ class HiggsSession extends EventEmitter {
       type: 'realtime',
       model: this.model,
       instructions: this.systemInstruction,
+      ...(this.neverThink ? { reasoning: { effort: 'off' } } : {}),
       output_modalities: ['audio'],
       audio: {
         input: {
@@ -429,7 +432,7 @@ class HiggsSession extends EventEmitter {
     this.replyWanted = null;
     const response = {};
     if (instructions) response.instructions = instructions;
-    this.askedQuick = !think && this.canThink;
+    this.askedQuick = !think && this.canThink && !this.neverThink;
     if (this.askedQuick) response.reasoning = { effort: 'off' };
     const sent = this.send(Object.keys(response).length ? { type: 'response.create', response } : { type: 'response.create' });
     if (sent) console.log(`[Higgs] 请模型回复${this.askedQuick ? '（不思考）' : ''}`);

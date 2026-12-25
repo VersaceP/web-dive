@@ -821,6 +821,8 @@ function renderSettings(next) {
   el('modelLabel').textContent = providers[view.provider]?.label || '语音模型';
   hasVad = view.provider === 'higgs';
   el('vadLevel').value = view.vadLevel || 'normal';
+  el('geminiThinking').value = view.geminiThinking || 'MEDIUM';
+  el('higgsThinking').value = view.higgsThinking || 'on';
   el('webcrossPort').value = view.webcrossPort || '';
   showKeyResult('webcrossResult', '');
   gate.margin = { high: -5, low: 5 }[view.vadLevel] || 0;
@@ -903,6 +905,8 @@ el('settingsForm').addEventListener('submit', (event) => {
     provider: chosenProvider(),
     webcrossPort,
     vadLevel: el('vadLevel').value,
+    geminiThinking: el('geminiThinking').value,
+    higgsThinking: el('higgsThinking').value,
     bargeIn: el('bargeIn').checked,
   };
   for (const [fieldId, key] of KEY_FIELDS) {
