@@ -81,7 +81,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'find',
-    description: 'Search all slices for lines containing any of the words, and/or lines of one role. Returns raw lines with their line and slice numbers. The table row or list item that matches best comes first, whole.',
+    description: 'Search all slices for lines containing any of the words, and/or lines of one role. Returns raw lines with their line and slice numbers. The table row or list item that matches best comes first, whole. before and after count raw lines, and one item on screen often takes ten or more. To read a whole section or list, give read_page refs the element enclosing it (a line above, with a smaller depth): all its text, uncut.',
     parameters: {
       type: 'OBJECT',
       properties: {

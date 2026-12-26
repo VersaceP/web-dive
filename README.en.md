@@ -40,8 +40,8 @@ Download the file for your system from [Releases](../../releases/latest):
 
 | System | File |
 |---|---|
-| Windows 10 / 11 (64-bit) | `Web-dive-2.0.0.exe` |
-| macOS 13 or later, Apple silicon (M series) | `Web-dive-2.0.0-mac-arm64.dmg` |
+| Windows 10 / 11 (64-bit) | `Web-dive-2.0.1.exe` |
+| macOS 13 or later, Apple silicon (M series) | `Web-dive-2.0.1-mac-arm64.dmg` |
 
 - **Windows:** a portable app, just double-click it. It is not code-signed, so if SmartScreen appears the first time, choose "More info", then "Run anyway".
 - **macOS:** Apple silicon only; Intel Macs are not supported. Open the dmg and drag Web dive to Applications. The app is not notarized by Apple, so macOS blocks it the first time. Go to System Settings, Privacy & Security, and choose "Open Anyway".
@@ -104,7 +104,7 @@ npm run dist:win    # portable Windows app; works on Windows, macOS and Linux
 npm run dist:mac    # macOS dmg for Apple silicon; only works on macOS
 ```
 
-Pushing a tag that starts with `v`, such as `v2.0.0`, makes GitHub Actions build the installers for both systems and attach them to a release.
+Pushing a tag that starts with `v`, such as `v2.0.1`, makes GitHub Actions build the installers for both systems and attach them to a release.
 
 ### Layout
 
