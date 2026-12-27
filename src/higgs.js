@@ -387,10 +387,14 @@ class HiggsSession extends EventEmitter {
   resendShorter() {
     const last = this.lastOutput;
     this.lastOutput = null;
-    if (!last?.response?.page || last.response.page.length < 1000) return false;
-    const page = `${last.response.page.slice(0, last.response.page.length / 2)}\n...(内容过长，后面的已省略)`;
+    // 一次做了几步时，页面内容在其中某一步的结果里，缩短最长的那一份。
+    const [longest] = [last?.response, ...(last?.response?.steps || [])].filter((item) => item?.page).sort((a, b) => b.page.length - a.page.length);
+    if (!longest || longest.page.length < 1000) return false;
+    const page = `${longest.page.slice(0, longest.page.length / 2)}\n...(内容过长，后面的已省略)`;
     console.log(`[Higgs] 页面内容太长被退回，缩短到 ${page.length} 字重发`);
-    this.sendToolResponses([{ id: last.id, response: { ...last.response, page } }]);
+    const shorter = (item) => (item === longest ? { ...item, page } : item);
+    const { steps } = last.response;
+    this.sendToolResponses([{ id: last.id, response: { ...shorter(last.response), ...(steps ? { steps: steps.map(shorter) } : {}) } }]);
     return true;
   }
 

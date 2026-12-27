@@ -38,8 +38,8 @@ Web dive 负责听你说话和决定怎么做，真正打开和操作网页的�
 
 | 系统 | 文件 |
 |---|---|
-| Windows 10 / 11（64 位） | `Web-dive-2.0.1.exe` |
-| macOS 13 以上，Apple 芯片（M 系列） | `Web-dive-2.0.1-mac-arm64.dmg` |
+| Windows 10 / 11（64 位） | `Web-dive-2.0.2.exe` |
+| macOS 13 以上，Apple 芯片（M 系列） | `Web-dive-2.0.2-mac-arm64.dmg` |
 
 - **Windows**：便携版，双击就能用。没有代码签名，第一次打开如果出现 SmartScreen 提示，点“更多信息 → 仍要运行”。
 - **macOS**：只支持 Apple 芯片，不支持 Intel。打开 dmg，把 Web dive 拖进“应用程序”。程序没有经过 Apple 公证，第一次会被拦下；到“系统设置 → 隐私与安全性”里点“仍要打开”。
@@ -71,7 +71,7 @@ Web dive 负责听你说话和决定怎么做，真正打开和操作网页的�
                  WebCross 浏览器（本机，WebSocket 长连接）
 ```
 
-- 模型常用 10 个工具：打开网页、读页面、查找、点击、输入、按键、关闭弹窗、滚动、返回、标签页。上传、下载、拖动、截图等不常用的动作合并在一个入口里，用到时才展开说明，让每次回复更快。
+- 模型常用 9 个工具：打开网页、读页面、查找、点击、输入、按键、滚动、返回、标签页。有先后的几步可以写成一张清单一次发来，程序从上到下做，有一步没做成就停下。上传、下载、拖动、截图等不常用的动作合并在一个入口里，用到时才展开说明，让每次回复更快。
 - 页面内容按原文切片交给模型，程序不改字、不删行。
 - 操作一做完就把结果交给模型；它正在说话时会停下来，马上接着做。
 
@@ -102,7 +102,7 @@ npm run dist:win    # Windows 便携版，Windows、macOS、Linux 上都能打
 npm run dist:mac    # macOS dmg（Apple 芯片），只能在 macOS 上打
 ```
 
-推送 `v` 开头的标签（例如 `v2.0.1`）后，GitHub Actions 会自动打好两个系统的安装包，并放到 Releases。
+推送 `v` 开头的标签（例如 `v2.0.2`）后，GitHub Actions 会自动打好两个系统的安装包，并放到 Releases。
 
 ### 目录
 
@@ -114,5 +114,5 @@ npm run dist:mac    # macOS dmg（Apple 芯片），只能在 macOS 上打
 | `src/gemini.js`、`src/higgs.js` | 两种语音模型的接入 |
 | `src/webcross*.js`、`src/browser.js` | 连接 WebCross，执行页面操作 |
 | `src/page.js` | 解析无障碍树、切片、识别弹窗 |
-| `src/tools.js`、`src/actions.js` | 提示词，以及给模型的工具 |
+| `src/tools.js`、`src/actions.js`、`src/steps.js` | 提示词，以及给模型的工具 |
 | `src/handover.js` | 长对话压缩前的交接 |

@@ -8,7 +8,7 @@
 const LOOKS = new Set(['read_page', 'find', 'page_screenshot', 'dom_get_img', 'download_list']);
 const WORDS_LIMIT = 4000;
 const STEPS_EACH = 8;
-const ENDED = { interrupted: '没做完，用户又说了新的话', stopped: '用户点了停止', loop: '原地打转，停下了', stalled: '没有下文，停下了', disconnected: '断开了' };
+const ENDED = { interrupted: '没做完，用户又说了新的话', stopped: '用户点了停止', paused: '原地打转，暂停下来问用户', loop: '原地打转，停下了', stalled: '没有下文，停下了', disconnected: '断开了' };
 
 class Handover {
   constructor() {

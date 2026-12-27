@@ -25,6 +25,12 @@ function reasonHint(reason) {
 const TAIL_MS = Number(process.env.TAIL_MS) || 2000;
 // 点停止时，已经请它做的下一步最多丢这么久。
 const UNWANTED_MS = 5000;
+// 对话超过这么多 tokens，服务端就删掉最早的内容，留下最近的。
+const COMPRESS_AT = 100000;
+const COMPRESS_TO = 40000;
+// 估算对话长度用：提示词加工具约 2000，页面原文每个字约 0.6（一片 8000 字，实测 4850）。
+const BASE_TOKENS = 2000;
+const TOKENS_PER_CHAR = 0.6;
 
 class LiveSession extends EventEmitter {
   constructor({ apiKey, model, systemInstruction, tools, voice, thinkingLevel, silenceMs }) {
@@ -38,6 +44,8 @@ class LiveSession extends EventEmitter {
     // 低、中、高档：在后台边想边做，每说完一句就结束一轮，全部做完才标 IDLE。
     this.deep = ['LOW', 'MEDIUM', 'HIGH'].includes(thinkingLevel);
     this.silenceMs = silenceMs;
+    // 只用于低、中、高档：自己估算的对话长度，见 grow。
+    this.size = BASE_TOKENS;
     this.ws = null;
     this.state = 'idle';
     this.connecting = null;
@@ -49,7 +57,7 @@ class LiveSession extends EventEmitter {
     this.speaking = false;
     // 什么时候用操作结果打断了它，0 表示没有。
     this.cutAt = 0;
-    // 结果交了，它还没有回应。这时用户叫停，那次回应也不要了。
+    // 结果或文字交了，它还没有回应。这时用户叫停，那次回应也不要了。
     this.owed = false;
     this.unwantedUntil = 0;
   }
@@ -81,8 +89,8 @@ class LiveSession extends EventEmitter {
         realtimeInputConfig: {
           automaticActivityDetection: { silenceDurationMs: this.silenceMs },
         },
-        // 超过 10 万就删掉最早的内容，留下最近 4 万。它不写摘要，要记住的事由 handover.js 交接。
-        contextWindowCompression: { triggerTokens: 100000, slidingWindow: { targetTokens: 40000 } },
+        // 它不写摘要，要记住的事由 handover.js 交接。
+        contextWindowCompression: { triggerTokens: COMPRESS_AT, slidingWindow: { targetTokens: COMPRESS_TO } },
       },
     };
   }
@@ -146,11 +154,20 @@ class LiveSession extends EventEmitter {
     ].filter(Boolean);
     if (events.length) console.log(`[Gemini] ${events.join('，')}`);
     if (!used) return;
-    if (used.promptTokenCount) this.emit('context', used.promptTokenCount);
+    if (used.promptTokenCount && !this.deep) this.emit('context', used.promptTokenCount);
     const { promptTokenCount: input = 0, cachedContentTokenCount: cached = 0, responseTokenCount: output = 0, thoughtsTokenCount: thought = 0 } = used;
-    const line = `上下文 ${input} tokens（缓存 ${cached}），输出 ${output}${thought ? `，思考 ${thought}` : ''}`;
+    const line = `${this.deep ? '这一轮输入合计' : '上下文'} ${input} tokens（缓存 ${cached}），输出 ${output}${thought ? `，思考 ${thought}` : ''}`;
     if (line !== this.lastUsage) console.log(`[Gemini] ${line}`);
     this.lastUsage = line;
+  }
+
+  // 低、中、高档报的用量是一轮里几次请求的合计，简短应答又单独算，都不是对话的长度。
+  // 所以按发给它的字数估算；估计到了压缩线，就当服务端已经压缩。
+  grow(text) {
+    if (!this.deep) return;
+    this.size += text.length * TOKENS_PER_CHAR;
+    if (this.size > COMPRESS_AT) this.size = COMPRESS_TO;
+    this.emit('context', Math.round(this.size), { estimated: true });
   }
 
   handle(message) {
@@ -187,7 +204,7 @@ class LiveSession extends EventEmitter {
         this.cutAt = 0;
         if (content.interrupted && !ours && !cutting) this.emit('interrupted');
         const status = content.interactionStatus;
-        if (content.turnComplete) this.emit('turnComplete', { cancelled, more: Boolean(status) && status !== 'IDLE' });
+        if (content.turnComplete) this.emit('turnComplete', { cancelled, more: Boolean(status) && status !== 'IDLE', final: this.deep && status === 'IDLE' });
       }
     }
     if (message.toolCall?.functionCalls?.length && !this.dropping && !unwanted) this.emit('toolCall', message.toolCall.functionCalls);
@@ -211,6 +228,8 @@ class LiveSession extends EventEmitter {
 
   sendText(text) {
     this.unwantedUntil = 0;
+    this.owed = true;
+    this.grow(text);
     return this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } });
   }
 
@@ -226,7 +245,9 @@ class LiveSession extends EventEmitter {
       this.cutAt = Date.now();
       console.log('[Gemini] 它还在说话，用操作结果打断，让它接着做');
     }
-    return this.send({ toolResponse: { functionResponses: scheduling ? responses.map((one) => ({ ...one, scheduling })) : responses } });
+    const sent = this.send({ toolResponse: { functionResponses: scheduling ? responses.map((one) => ({ ...one, scheduling })) : responses } });
+    this.grow(JSON.stringify(responses.map(({ response }) => response)));
+    return sent;
   }
 
   cancel() {

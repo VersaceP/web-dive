@@ -14,11 +14,14 @@ const { Handover } = require('./handover');
 const settings = require('./settings');
 const { SYSTEM_PROMPT } = require('./tools');
 const { unwrap } = require('./actions');
-const { fullNumber, maskNumbers, maskSpoken, wantsEscape } = require('./spoken');
+const { stepsOf } = require('./steps');
+const { maskNumbers, maskSpoken } = require('./spoken');
 
 // 任务不限步数，只拦原地打转：连续这么多步的操作和结果都和之前一模一样，先提醒模型换个办法，还不行就停下。
 const LOOP_HINT_STEPS = 4;
-const LOOP_STOP_STEPS = 12;
+const LOOP_PAUSE_STEPS = 12;
+// 暂停以后模型还接着操作，退回这么多次就直接停下，由界面来问。
+const PAUSED_CALLS = 3;
 const SPEECH_RMS = 600;
 // 连接失败后的等待时间：5 秒起，每多失败一次翻倍，最长 60 秒。
 const RECONNECT_COOLDOWN = 5000;
@@ -51,10 +54,11 @@ const MAX_RETRIES = 2;
 const MAX_NUDGES = 2;
 const NUDGE = '\n- 刚才你说了要继续，或者没有任何回应，但没有调用工具。现在不要再说“稍等”或“正在处理”：还需要操作就直接调用工具，已经有结果就直接把结果告诉用户，做不到就说明原因。';
 
-// 用户让它操作，它一步没做就说已经做好了。
-const CLAIM = '\n- 用户要你操作，你说已经做好了，可是这次没有调用任何工具，页面没有变化。先 read_page 看现在的页面，再按用户说的做；页面上确实已经是这样，才说做好了。';
-const ASKED = /输入|填|点|打开|关|搜|选|切换|滚|翻|登录|上传|下载/;
-const CLAIMED = /(?:已经|已)[^，。！？,.!?]{0,12}(?:填|输|写|点|打开|关|搜|选|切|滚|登录|上传|下载)|(?:填|输|写|点|打开|关|搜|选|切|传|下载)(?:好|完|上|进去)了/;
+// Gemini 没有“再请它回复一次”的指令，只能发一句话过去，要写明不是用户说的。
+const HINT = `（程序的提示，不是用户说的）${NUDGE.replace(/^\n- /, '')}`;
+// 用户刚叫停或改主意，就不催模型。
+const HOLD_ON = /停|别|不用|不要|取消|算了|等一?下|等等/;
+
 const MAX_SAID = 6;
 // 一条回复里只要有操作，它说的话就是旁白。操作在开口之后才到，先攒这么久再决定播不播。
 // Gemini 说完一轮之后，也等这么久没有新的操作，才算做完。时长是用户定的。
@@ -80,7 +84,6 @@ function describe(name, args = {}, label = '', result = null) {
   if (/occluded/.test(result?.error || '')) return '被挡住了';
   if (result?.ok === false) return result.error;
   if (result?.usage) return '先看用法';
-  if (result?.closed) return `${result.closed}${result.note ? '（按了 Escape）' : ''}`;
   switch (name) {
     case 'tab': {
       const what = result?.title || args.which || '';
@@ -106,9 +109,7 @@ function describe(name, args = {}, label = '', result = null) {
     case 'input_drag':
       return label;
     case 'type_text':
-      return `“${String(args.text ?? '').slice(0, 40)}”${typeof result?.candidates === 'string' ? '，还没选上候选' : args.submit ? '，然后回车' : ''}`;
-    case 'close_popup':
-      return String(args.which || '');
+      return `“${String(args.text ?? '').slice(0, 40)}”`;
     case 'press_key':
       return String(args.key || '');
     case 'scroll_page':
@@ -154,6 +155,17 @@ function isPromise(text) {
   });
 }
 
+// Gemini 停下来时，最后一句是不是还没说完、或者说了接着要做。
+function isUnfinished(text) {
+  const plain = String(text || '').trim();
+  // “如果你需要，我去看看”是在问用户，不是没做完。
+  if (!plain || plain.length > 60 || /[:：?？]|如果|需要的话/.test(plain)) return false;
+  if (isPromise(plain)) return true;
+  if (/(?:…|\.{3}|。{2,})$/.test(plain)) return true;
+  const last = plain.split(/[。！!；;\n]/).filter((part) => part.trim()).at(-1) || '';
+  return last.split(/[，,]/).some((part) => /^(?:我)?(?:接下来|继续|接着|正[为帮给])/.test(part.trim()) && !/可以|需要|请|告诉我/.test(part));
+}
+
 // 用户把同一句话又说了一遍。识别出来的字会有出入，大部分相同就算。
 function isRepeat(before, text) {
   const [a, b] = [before, text].map((x) => String(x || '').replace(/[\s，。！？、,.!?]/g, ''));
@@ -191,11 +203,13 @@ class ClientSession {
     // 每来一次新的输入加一。工具调用记着自己属于哪一次，旧的就不再执行。
     this.epoch = 0;
     this.thinkNext = false;
-    // 还没做完的工具调用：id → { call, batch, epoch, running, valid }。
+    // 原地打转而暂停的时刻，0 表示没有暂停；暂停后退回了几次操作。
+    this.pausedAt = 0;
+    this.pausedCalls = 0;
+    // 还没做完的工具调用：id → { call, steps, batch, epoch, running, valid }。steps 是要做的每一步，普通调用只有一步。
     this.calls = new Map();
     // 哪一条回复里有一步没做成。
     this.failedBatch = null;
-    this.failedWhy = '';
     this.queue = Promise.resolve();
     this.responding = false;
     this.expecting = false;
@@ -296,13 +310,13 @@ class ClientSession {
   startTask(source, lastSpeechAt = Date.now()) {
     clearTimeout(this.idleTimer);
     this.taskCount += 1;
-    this.task = { id: this.taskCount, source, lastSpeechAt, startedAt: lastSpeechAt, said: '', steps: 0, tokensIn: 0, tokensOut: 0, toolMs: 0, firstOutputAt: 0, nudges: 0, retries: 0, reconnected: false, seen: new Set(), repeats: 0 };
+    this.task = { id: this.taskCount, source, lastSpeechAt, startedAt: lastSpeechAt, said: '', steps: 0, tokensIn: 0, tokensOut: 0, toolMs: 0, firstOutputAt: 0, nudges: 0, retries: 0, reconnected: false, promise: '', seen: new Set(), repeats: 0 };
     this.answered = true;
     this.send({ type: 'task', state: 'start', id: this.task.id, source });
     this.touch();
   }
 
-  // reason：done 完成 / interrupted 被新指令打断 / stopped 用户点了停止 / loop 原地打转 / stalled 没有动静 / disconnected 断开
+  // reason：done 完成 / interrupted 被新指令打断 / stopped 用户点了停止 / paused 原地打转，暂停下来问用户 / loop 暂停后模型还在操作，直接停下 / stalled 没有动静 / disconnected 断开
   // silent 一直没有回应 / unfinished 说了要做却没动手
   endTask(reason, at = Date.now()) {
     clearTimeout(this.quietTimer);
@@ -347,12 +361,12 @@ class ClientSession {
     this.owesHandover = false;
   }
 
-  onContext(tokens) {
+  onContext(tokens, { estimated = false } = {}) {
     const before = this.contextTokens;
     this.contextTokens = tokens;
     if (tokens < before * 0.7) {
       // 服务端刚删掉了较早的内容。一次读得太多，会来不及提前交接，就在下一步补上。
-      this.log(`对话压缩了：${before} → ${tokens} tokens，${this.handed ? '之前已经交接' : '还没有交接，下一步补上'}`);
+      this.log(`对话${estimated ? '估计' : ''}压缩了：${before} → ${tokens} tokens，${this.handed ? '之前已经交接' : '还没有交接，下一步补上'}`);
       this.owesHandover = !this.handed;
       this.handed = false;
     } else if (tokens >= HANDOVER_TOKENS && !this.handed) this.owesHandover = true;
@@ -372,31 +386,53 @@ class ClientSession {
     // Gemini 另有判断，见 onRoundOver。
     if (!this.live?.hasVad) return;
     if (!this.task || this.deciding || this.responding || this.expecting || this.calls.size) return;
+    if (this.pausedAt) {
+      this.endTask('paused');
+      return;
+    }
     const silent = !this.answered;
     const unfinished = !silent && this.promised;
     if ((silent || unfinished) && this.nudge(silent ? '没有任何回应' : '只说要做，没有动手')) return;
-    const claimed = !this.task.steps && !this.task.claimed && ASKED.test(this.task.said) && CLAIMED.test(this.lastReply || '');
-    if (claimed) {
-      this.task.claimed = true;
-      if (this.nudge('没有动手，却说已经做好了', CLAIM)) return;
-    }
     this.endTask(silent ? 'silent' : unfinished ? 'unfinished' : 'done');
   }
 
   // Gemini 每调用一次工具就结束一轮，拿到结果再开始下一轮，所以一轮结束不等于做完。
   // 等一会儿：有新的操作就接着做，没有才算完成。刚交了结果、还没有下文时（expecting）也不算。
-  onRoundOver() {
+  // final 表示它标明了全部做完：不用等，马上播。
+  onRoundOver(final = false) {
     this.stayOpen();
     this.doneAt = Date.now();
+    const over = () => this.task && !this.expecting && !this.calls.size;
+    if (final && over()) {
+      if (this.pressOn()) return;
+      this.release();
+    }
     this.doneTimer = setTimeout(() => {
       this.doneTimer = null;
-      if (!this.task || this.expecting || this.calls.size) return;
+      if (!over() || this.pressOn()) return;
       this.release();
+      const unfinished = this.stoppedShort();
       if (this.replyText) this.lastReply = this.replyText;
       this.logReply();
       this.hush();
-      this.endTask('done', this.doneAt);
+      this.endTask(this.pausedAt ? 'paused' : unfinished ? 'unfinished' : 'done', this.doneAt);
     }, HOLD_MS);
+  }
+
+  // Gemini 停下来了，最后说的却是要接着做。用户刚叫停的不算。
+  stoppedShort() {
+    return isUnfinished(this.replyText || this.task.promise) && !HOLD_ON.test(this.said.at(-1)?.text || '');
+  }
+
+  // 说了要接着做却停下，就请它继续。用户正在说话时不催：他说完模型自然会回应。
+  pressOn() {
+    if (this.pausedAt || !this.stoppedShort() || Date.now() - this.lastLocalSpeechAt < LOCAL_QUIET_MS) return false;
+    if (!this.nudge('说要继续，却停下了')) return false;
+    if (!this.voiced) this.hush(true);
+    this.logReply();
+    this.hush();
+    this.task.promise = '';
+    return true;
   }
 
   stayOpen() {
@@ -404,10 +440,10 @@ class ClientSession {
     this.doneTimer = null;
   }
 
-  // 催模型继续。返回 false 表示催不了（次数用完，或者这个模型不支持）。
+  // 催模型继续。返回 false 表示催不了（次数用完，或者没发出去）。
   nudge(why, extra = NUDGE) {
-    if (!this.live?.hasVad || this.task.nudges >= MAX_NUDGES) return false;
-    if (!this.live.requestReply({ instructions: SYSTEM_PROMPT + extra })) return false;
+    if (!this.live || this.task.nudges >= MAX_NUDGES) return false;
+    if (!(this.live.hasVad ? this.live.requestReply({ instructions: SYSTEM_PROMPT + extra }) : this.live.sendText(HINT))) return false;
     this.task.nudges += 1;
     this.expecting = true;
     this.log(`模型${why}，再请它继续一次`);
@@ -499,9 +535,14 @@ class ClientSession {
       entry.valid = false;
       if (entry.running) continue;
       this.calls.delete(id);
-      this.send({ type: 'tool', phase: 'end', id, name: entry.call.name, skipped: true });
+      this.skip(entry.steps);
       this.live?.sendToolResponses([{ id, name: entry.call.name, response: { ok: false, cancelled: true, error: reason } }], { reply: false, quiet: true });
     }
+  }
+
+  // 界面上标明这几步没有执行。
+  skip(steps) {
+    for (const step of steps) this.send({ type: 'tool', phase: 'end', id: step.id, name: unwrap(step).name, skipped: true });
   }
 
   // ---------- 用户开口：先停下，再判断是不是真的在说话 ----------
@@ -566,6 +607,7 @@ class ClientSession {
       }
       return;
     }
+    this.resume();
     // 结果攒过才播，Gemini 以为早就播完了，不会再说“被打断”：用户一开口，这边自己停。
     if (this.playingUntil > Date.now()) this.interrupt();
     if (this.doneTimer) {
@@ -606,6 +648,7 @@ class ClientSession {
   decide(real, text = '') {
     const { previous, outbox } = this.settle();
     if (real) {
+      this.resume();
       const again = previous && this.task === previous && !previous.steps && isRepeat(previous.said, text);
       this.dropCalls((entry) => entry.epoch < this.epoch, '用户说了新的话，这一步没有执行。如果新的要求仍然需要它，请重新调用');
       const goesOn = previous && this.task === previous && previous.source === 'voice' && !previous.steps && this.resumedAfter < CONTINUE_MS;
@@ -663,6 +706,7 @@ class ClientSession {
     // Gemini 没有“开始说话”的信号，识别文字也可能比回复晚到。
     // 麦克风关着时，只接着做刚才那件事；用户点了停止就不再接。
     if (!this.micOn && !['done', 'stalled'].includes(this.lastEnd)) return false;
+    if (this.lastLocalSpeechAt > this.pausedAt) this.resume();
     this.startTask('voice', this.lastLocalSpeechAt || Date.now());
     return true;
   }
@@ -700,7 +744,7 @@ class ClientSession {
     this.touch();
   }
 
-  onTurnComplete({ cancelled, lost, asked, more } = {}) {
+  onTurnComplete({ cancelled, lost, asked, more, final } = {}) {
     if (lost && this.task && !this.deciding) {
       this.log(`服务端自己取消了这次回复${asked ? '' : '，等一下就重新请求'}`);
       this.responding = false;
@@ -714,10 +758,11 @@ class ClientSession {
     }
     if (!this.live?.hasVad) {
       if (!more) {
-        this.onRoundOver();
+        this.onRoundOver(final);
         return;
       }
       // 它标明还没做完：刚才说的是边想边说的进度。还没播的就不播了，任务接着算。
+      if (this.task && this.replyText.trim()) this.task.promise = this.replyText;
       if (!this.voiced) this.hush(true);
       this.logReply();
       this.hush();
@@ -740,16 +785,19 @@ class ClientSession {
     if (!this.accept()) return;
     this.outputArrived();
     this.acted = true;
+    if (this.task) this.task.promise = '';
     // 已经播出声的就让它说完，不从中间掐断。
     if (!this.voiced) this.hush(true);
     if (!this.live?.hasVad) this.logReply();
     this.noteFirstOutput();
     for (const call of calls) {
       // batch：同一条回复里的几个调用。Gemini 是一起送来的，Higgs 是陆续到的，靠回复的编号认。
-      const entry = { call, batch: call.reply || calls, epoch: this.epoch, live: this.live, running: false, valid: true };
+      const entry = { call, steps: stepsOf(call), batch: call.reply || calls, epoch: this.epoch, live: this.live, running: false, valid: true };
       this.calls.set(call.id, entry);
-      const shown = this.hidePassword(unwrap(call));
-      this.output({ type: 'tool', phase: 'start', id: call.id, name: shown.name, detail: describe(shown.name, shown.args, this.label(shown)) });
+      for (const step of entry.steps) {
+        const shown = this.hidePassword(unwrap(step));
+        this.output({ type: 'tool', phase: 'start', id: step.id, name: shown.name, detail: describe(shown.name, shown.args, this.label(shown)) });
+      }
       this.queue = this.queue.then(() => this.runCall(entry)).catch((err) => this.log(`工具执行异常：${err.message}`));
     }
   }
@@ -765,11 +813,17 @@ class ClientSession {
     return ref ? this.ctx.toolRunner.label?.(ref) || '' : '';
   }
 
+  // 用户说话或打字了：暂停的任务可以接着做。
+  resume() {
+    this.pausedAt = 0;
+    this.pausedCalls = 0;
+  }
+
   // 连续多少步没有带来任何新东西。翻页、滚动后读到了新内容就重新计数，所以正常的长任务不受影响。
   countRepeats(call, result) {
     if (!this.task) return 0;
-    const { loadMs, events, ...outcome } = result;
-    const step = JSON.stringify([call.name, call.args, outcome]);
+    const plain = ({ loadMs, events, steps, ...rest }) => (steps ? { ...rest, steps: steps.map(plain) } : rest);
+    const step = JSON.stringify([call.name, call.args, plain(result)]);
     this.task.repeats = this.task.seen.has(step) ? this.task.repeats + 1 : 0;
     this.task.seen.add(step);
     return this.task.repeats;
@@ -779,56 +833,97 @@ class ClientSession {
     // 用户正在说话时先不动手，等确定要不要接着做。
     while (this.deciding) await this.deciding.done;
     if (!entry.valid) return;
-    const { call } = entry;
-    // 同一条回复里前面有一步没做成，后面的就不做了：密码没填进去，不该接着点登录。
-    if (entry.batch === this.failedBatch) {
-      const { name } = unwrap(call);
-      this.log(`${name} 没有执行：同一条回复里${this.failedWhy}`);
-      this.send({ type: 'tool', phase: 'end', id: call.id, name, skipped: true });
+    const { call, steps } = entry;
+    // 原地打转，已经暂停：用户回答之前什么都不做。
+    if (this.pausedAt) {
+      for (const step of steps) this.log(`${unwrap(step).name} 没有执行：任务暂停了，在等用户回答`);
+      this.pausedCalls += 1;
+      if (this.pausedCalls >= PAUSED_CALLS) {
+        this.halt('loop');
+        return;
+      }
+      this.skip(steps);
       this.calls.delete(call.id);
-      this.answer(entry, { ok: false, skipped: true, error: `${this.failedWhy}，这一步没有执行` });
+      this.answer(entry, { ok: false, skipped: true, error: '任务已经暂停，这一步没有执行。先问用户接下来怎么办，等他回答' });
       return;
     }
-    if (this.task) this.task.steps += 1;
+    // 同一条回复里前面有一步没做成，后面的就不做了：密码没填进去，不该接着点登录。
+    if (entry.batch === this.failedBatch) {
+      for (const step of steps) this.log(`${unwrap(step).name} 没有执行：同一条回复里前面有一步没做成`);
+      this.skip(steps);
+      this.calls.delete(call.id);
+      this.answer(entry, { ok: false, skipped: true, error: '前面有一步没做成，这一步没有执行' });
+      return;
+    }
     entry.running = true;
+    const listed = steps[0].id !== call.id;
+    if (listed) this.log(`按顺序做 ${steps.length} 步：${steps.map((step) => unwrap(step).name).join('、')}`);
+    const { result, image } = listed ? await this.runSteps(entry) : await this.perform(entry, steps[0]);
+    const handover = this.owesHandover && entry.valid ? await this.handOver() : '';
+    this.calls.delete(call.id);
+    const repeats = entry.valid ? this.countRepeats(call, result) : 0;
+    if (repeats >= LOOP_PAUSE_STEPS) {
+      this.log(`连续 ${repeats} 步没有新进展，任务暂停，请模型问用户`);
+      this.pausedAt = Date.now();
+      result.hint = `连续 ${repeats} 步的操作和结果都和之前一样。任务已经暂停，用户回答之前不再执行任何操作。用一句话告诉用户卡在哪里，问他接下来怎么办`;
+    } else if (repeats >= LOOP_HINT_STEPS) result.hint = `最近 ${repeats} 步的操作和结果都和之前一样，没有新进展。`;
+    if (handover) result.handover = handover;
+    this.answer(entry, result, image);
+  }
+
+  // 从上到下做一张清单。有一步没做成、或者用户说了新的话，剩下的就不做，并且告诉模型做到了哪里。
+  async runSteps(entry) {
+    const { steps } = entry;
+    const done = [];
+    let image;
+    let why = '';
+    for (const step of steps) {
+      while (this.deciding) await this.deciding.done;
+      if (!entry.valid) {
+        why = '中途被用户打断';
+        break;
+      }
+      const { result, image: seen, failed: stop } = await this.perform(entry, step);
+      image = seen || image;
+      done.push(result);
+      if (!stop) continue;
+      why = `第 ${done.length} 步没有做成`;
+      break;
+    }
+    const rest = steps.slice(done.length);
+    this.skip(rest);
+    if (rest.length) why += `，后面 ${rest.length} 步没有执行`;
+    if (rest.length) this.log(`${why}：${rest.map((step) => unwrap(step).name).join('、')}`);
+    const failed = rest.length > 0 || done.at(-1)?.ok === false;
+    const report = steps.map((step, i) => ({ step: i + 1, tool: unwrap(step).name, ...(done[i] || { ok: false, skipped: true }) }));
+    return { image, result: { ok: !failed, ...(failed ? { error: why } : {}), steps: report } };
+  }
+
+  // 做一步：照模型写的执行，不改内容；记日志和运行记录，更新界面。
+  async perform(entry, step) {
+    if (this.task) this.task.steps += 1;
     this.touch();
     const started = Date.now();
     // 点完页面可能就变了，名称要先记下来。
-    let shown = unwrap(call);
+    let shown = unwrap(step);
     const label = this.label(shown);
-    const spoken = call.name === 'type_text' && fullNumber(call.args?.text, this.said.map(({ text }) => text));
-    let args = spoken ? { ...call.args, text: spoken } : call.args;
-    if (call.name === 'press_key' && wantsEscape(this.said.at(-1)?.text || '')) args = { ...args, exact: true };
-    if (spoken) shown.args = args;
     const recorded = this.ctx.runs?.begin(shown.name, shown.args, label);
     shown = this.hidePassword(shown);
-    const { image, ...result } = await this.ctx.toolRunner.execute(call.name, args);
+    const { image, ...result } = await this.ctx.toolRunner.execute(step.name, step.args);
     recorded?.(result);
-    if (spoken && result.ok) result.note = `你写的号码少了 ${spoken.length - String(call.args.text).replace(/[\s-]/g, '').length} 位，已经按用户念的填成 ${spoken}`;
     if (image && !this.live?.canSee) result.note = '图片已经存成文件。你看不到图片内容，不要猜';
     const ms = Date.now() - started;
     if (entry.valid && this.task) this.task.toolMs += ms;
     const doing = describe(shown.name, shown.args, label, result.ok === false ? null : result);
     this.handover.step(this.task?.id ?? this.taskCount, shown.name, `${doing}${label && !doing.includes(label) ? `（${label}）` : ''}`, result);
-    const handover = this.owesHandover && entry.valid ? await this.handOver() : '';
-    this.calls.delete(call.id);
-    this.log(`${shown.name} ${brief(shown.args)}${label ? `（${maskNumbers(label)}）` : ''}${spoken ? '（按用户念的补全了号码）' : ''}${result.closed ? `（${result.note || '点了关闭按钮'}，关掉“${maskNumbers(result.closed)}”${result.still_open ? `，还开着“${maskNumbers(result.still_open)}”` : ''}）` : ''} ${ms}ms ${result.moved ? '（页面换了）' : ''}${result.new_tab ? '（开了新标签页）' : ''}${result.receipt ? `（回执 ${maskNumbers(JSON.stringify(result.receipt)).slice(0, 200)}）` : ''}${result.events ? `（通知：${result.events.map(({ event }) => event).join('、')}）` : ''}${typeof result.candidates === 'string' ? `（${result.candidates ? '出来了候选' : '候选里没有'}）` : ''}${result.ok === false ? `失败：${result.error}` : result.usage ? '先给出用法' : '完成'}`);
-    this.send({ type: 'tool', phase: 'end', id: call.id, name: result.closed ? 'close_popup' : shown.name, ms, ok: result.ok !== false, detail: describe(shown.name, shown.args, label, result) });
-    // 只给了用法、没有执行的，也算没做成。候选还没点，接着填下一格，前一格就会变回去。
-    const unpicked = typeof result.candidates === 'string';
-    if (result.ok === false || result.usage || unpicked) {
+    this.log(`${shown.name} ${brief(shown.args)}${label ? `（${maskNumbers(label)}）` : ''} ${ms}ms ${result.moved ? '（页面换了）' : ''}${result.new_tab ? '（开了新标签页）' : ''}${result.receipt ? `（回执 ${maskNumbers(JSON.stringify(result.receipt)).slice(0, 200)}）` : ''}${result.events ? `（通知：${result.events.map(({ event }) => event).join('、')}）` : ''}${result.ok === false ? `失败：${result.error}` : result.usage ? '先给出用法' : '完成'}`);
+    this.send({ type: 'tool', phase: 'end', id: step.id, name: shown.name, ms, ok: result.ok !== false, detail: describe(shown.name, shown.args, label, result) });
+    // 只给了用法、没有执行的，也算没做成。
+    const failed = result.ok === false || Boolean(result.usage);
+    if (failed) {
       this.failedBatch = entry.batch;
-      this.failedWhy = unpicked ? '前面那一格还没选上候选' : '前面有一步没做成';
     }
-    const repeats = entry.valid ? this.countRepeats(call, result) : 0;
-    if (repeats >= LOOP_STOP_STEPS) {
-      this.live?.sendToolResponses([{ id: call.id, name: call.name, response: result }], { reply: false, quiet: true });
-      this.halt('loop');
-      return;
-    }
-    if (repeats >= LOOP_HINT_STEPS) result.hint = `最近 ${repeats} 步的操作和结果都和之前一样，没有新进展。换个办法；做不到就停下来，告诉用户卡在哪里`;
-    if (handover) result.handover = handover;
-    this.answer(entry, result, image);
+    return { result, image, failed };
   }
 
   // 把一步的结果交给模型。
@@ -839,7 +934,7 @@ class ClientSession {
     // 用户正在插话时也不用请，他说完后服务端会自动回复，并且会看到这个结果。
     const reply = valid && !this.deciding && ![...this.calls.values()].some((other) => other.valid);
     // 读到新内容、或者没做成时，值得想一想再继续；其他时候直接接着做。
-    if (READ_FIELDS.some((field) => result[field]) || result.missing || image || result.usage || result.ok === false) this.thinkNext = true;
+    if (image || [result, ...(result.steps || [])].some((one) => READ_FIELDS.some((field) => one[field]) || one.missing || one.usage || one.ok === false)) this.thinkNext = true;
     const asked = this.live?.sendToolResponses([{ id: call.id, name: call.name, response: result, ...(image && this.live.canSee ? { image } : {}) }], { reply, quiet: !valid, think: this.thinkNext, now: !this.voiced });
     if (reply) this.thinkNext = false;
     if (reply && !this.live?.hasVad) {
@@ -940,7 +1035,7 @@ class ClientSession {
       this.task.tokensIn += input;
       this.task.tokensOut += output;
     });
-    on('context', (tokens) => this.onContext(tokens));
+    on('context', (tokens, info) => this.onContext(tokens, info));
     on('turnComplete', (info) => this.onTurnComplete(info));
     on('toolCall', (calls) => this.onToolCalls(calls));
     on('toolCallCancellation', (ids) => {
@@ -950,11 +1045,12 @@ class ClientSession {
         entry.valid = false;
         if (entry.running) continue;
         this.calls.delete(id);
-        this.send({ type: 'tool', phase: 'end', id, name: entry.call.name, skipped: true });
+        this.skip(entry.steps);
       }
     });
     // 只有 Gemini 会发：用户插话，它停止了生成。
     on('interrupted', () => {
+      this.resume();
       this.epoch += 1;
       this.dropCalls(() => true, '用户说了新的话，这一步没有执行');
       this.hush();
@@ -1037,6 +1133,7 @@ class ClientSession {
   // 结束现在这个语音会话，下次说话或打字时重新连。
   dropLive() {
     this.generation += 1;
+    this.resume();
     const live = this.live;
     this.live = null;
     this.pendingLive = null;
@@ -1142,6 +1239,7 @@ class ClientSession {
       return;
     }
     this.epoch += 1;
+    this.resume();
     this.settle();
     this.endTask('interrupted');
     live.cancel();
@@ -1170,4 +1268,4 @@ class ClientSession {
   }
 }
 
-module.exports = { ClientSession, describe, isNoise, isPromise };
+module.exports = { ClientSession, describe, isNoise, isPromise, isUnfinished };

@@ -1,7 +1,7 @@
 'use strict';
 
 // WebCross 的页面结构（DOM.getAXTree）。给模型看的一律是原文：不改字、不改名、不调顺序、不略过，只按行切片。
-// 下面把原文读成节点，只给程序自己用：关弹窗、按截图上的位置点击、界面上显示点了什么、认出密码框。
+// 下面把原文读成节点，只给程序自己用：说明元素被什么挡住了、界面上显示点了什么、认出密码框。
 // 每一行的格式：
 //   depth [n_<16 位>] role "name" description="…" [flag,…,ev{a|b}] @x,y,w,h text="…" vis=↓|∅
 //   state{k=v} scroll{k=v} attrs{k="v"} rel{name:[id]} component=c_… truncated{"/name"}
@@ -25,10 +25,8 @@ const CONTROLS = new Set([
 ]);
 const EDITABLE = /^(?:text(?:Field|Area|box)|search[Bb]ox|spinButton|textFieldWithComboBox|date|dateTime|inputTime)/;
 const POPUP = /^(?:alertD|d)ialog$/;
-// 关闭按钮：有名字的看名字；没有名字的小图标看位置（见 closeButton）。
+// 角上有关闭按钮的才算弹窗：有名字的看名字；没有名字的小图标看位置（见 closeButton）。
 const CLOSE = /^(?:(?:关闭|關閉|关掉|close|dismiss)(?:此|这个)?(?:弹窗|彈窗|弹层|浮层|窗口|对话框|提示|广告|按钮|dialog|modal|popup|window|overlay|button)?|[×✕✖╳x])$/i;
-const LOGIN = /登录|登陆|登錄|登入|注册|login|log in|sign ?in|sign ?up|手机号/i;
-const PICTURE = /^(?:canvas|graphicsDocument|image|video|embeddedObject|pluginObject)$/i;
 const BACKDROP = /遮罩|蒙层|\bmask\b|backdrop|\boverlay\b/i;
 
 function unquote(text) {
@@ -302,34 +300,6 @@ class PageView {
     return { title: '', roots: [root], popup: false };
   }
 
-  // 填完字以后，输入框下面冒出来的候选里，有这几个字的那几项。before 是填之前看得见的编号。
-  // 返回 null 表示没有冒出列表；空数组表示有列表，但里面没有这几个字。
-  candidates(field, text, before) {
-    if (!field?.rect) return null;
-    const word = squash(text);
-    const [x, y, width, height] = field.rect;
-    const inside = (node) => node === field || Boolean(node.parent && inside(node.parent));
-    // 有些文字那一行不带坐标，就按它外面那一层的位置算。
-    const place = (node) => (node.rect || !node.parent ? node.rect : place(node.parent));
-    const below = this.nodes.filter((node) => {
-      const at = node.hidden || inside(node) ? null : place(node);
-      return at && at[2] > 0 && at[3] > 0 && at[0] < x + width && at[0] + at[2] > x && at[1] >= y + height - 6 && at[1] <= y + height + 420;
-    });
-    const fresh = below.filter((node) => !before.has(node.id));
-    const clickable = (node) => has(node, 'actionable') || CONTROLS.has(node.role) || ROW.test(node.role) || node.flags.some((flag) => flag.startsWith('ev{listener'));
-    const found = [];
-    for (const node of fresh) {
-      if (!squash(this.label(node)).includes(word) || found.some((item) => item.nodes.includes(node))) continue;
-      // 能点的常常是外面那一层，连它一起给。外面那层太大，就是整个列表，不算。
-      let item = node;
-      for (let up = node.parent, i = 0; up && i < 2 && fresh.includes(up) && this.endOf(up) - up.line <= 6 && !clickable(item); up = up.parent, i += 1) if (clickable(up)) item = up;
-      // 不能点的只是提示文字，不是候选。
-      if (!clickable(item)) continue;
-      found.push({ item, nodes: this.under([item]), exact: squash(this.label(node)) === word });
-    }
-    return found.length || fresh.filter(clickable).length >= 3 ? found.slice(0, 8) : null;
-  }
-
   // 一个元素的原文。
   line(node) {
     return node ? this.lines[node.line] : '';
@@ -424,14 +394,12 @@ class PageView {
     const layer = { roots, sure };
     const nodes = this.under(roots);
     for (const node of nodes) node.layer = layer;
-    layer.close = this.closeButton(nodes);
     const heading = nodes.find((node) => node.role === 'heading' && !node.hidden && this.label(node)) || nodes.find((node) => node.role === 'staticText' && !node.hidden && !node.children.length && /\p{L}{2}/u.test(node.name));
     layer.title = heading ? this.label(heading).slice(0, 24) : '';
-    layer.login = LOGIN.test(layer.title) || nodes.some((node) => !node.hidden && EDITABLE.test(node.role) && /手机号|验证码|密码|password|phone/i.test(`${this.label(node)} ${node.attrs.placeholder || ''}`));
     this.layers.push(layer);
   }
 
-  // 弹窗的关闭按钮：先找写着“关闭”的，再找右上角没有名字的小图标，最后找左上角的。
+  // 有没有关闭按钮，只用来认出没写明的弹窗：先找写着“关闭”的，再找右上角没有名字的小图标，最后找左上角的。
   closeButton(nodes) {
     const { screen } = this;
     // 不算遮罩和盖住整个屏幕的外壳，剩下的就是弹窗占的地方。
@@ -456,33 +424,6 @@ class PageView {
       if (found) return found;
     }
     return null;
-  }
-
-  // 说了关哪个，就找对得上的那层；没说，就是最上面那层。对不上时返回 null，不乱关。
-  pickLayer(which = '') {
-    this.popups();
-    const word = squash(which).replace(/弹窗|彈窗|遮罩|弹层|浮层|对话框|窗口|页面|这个|那个|当前|关闭|的|popup|dialog|modal/g, '');
-    if (!word) return this.top;
-    const layers = [...this.layers].reverse();
-    if (LOGIN.test(word)) return layers.find((layer) => layer.login) || null;
-    const titled = layers.find((layer) => squash(layer.title).includes(word));
-    if (titled) return titled;
-    // “笔记”“帖子”说的是内容那层。登录弹窗里也可能有这几个字（“登录后推荐更懂你的笔记”），不能只看文字。
-    if (/笔记|帖子|卡片|文章|详情|图片|视频|作品|note|post/i.test(word)) return layers.find((layer) => !layer.login) || null;
-    return layers.find((layer) => this.under(layer.roots).some((node) => !node.hidden && squash(this.label(node)).includes(word))) || null;
-  }
-
-  // 屏幕上某个位置点到的是什么，旁边又有什么。没有名字的小图标也算。大得像外壳的不算。
-  around(x, y, reach = 60) {
-    const { top } = this.popups();
-    const [, , wide, high] = this.screen || [0, 0, Infinity, Infinity];
-    const found = this.nodes.filter((node) => !node.hidden && !node.off && !node.backdrop && node.rect && (!top || node.layer === top)
-      && (has(node, 'actionable') || CONTROLS.has(node.role) || PICTURE.test(node.role)) && node.role !== 'form' && node.rect[2] > 0 && node.rect[3] > 0 && node.rect[2] * node.rect[3] < wide * high * (PICTURE.test(node.role) ? 1.1 : 0.4));
-    const size = ({ rect }) => rect[2] * rect[3];
-    const away = ({ rect }) => Math.hypot(Math.max(rect[0] - x, 0, x - rect[0] - rect[2]), Math.max(rect[1] - y, 0, y - rect[1] - rect[3]));
-    const hit = found.filter((node) => away(node) === 0).sort((one, other) => size(one) - size(other))[0] || null;
-    const near = found.filter((node) => away(node) > 0 && away(node) <= reach && !PICTURE.test(node.role)).sort((one, other) => away(one) - away(other));
-    return { hit, near: near.slice(0, 5) };
   }
 
   // 密码框。填进去的内容不能出现在界面和日志里。

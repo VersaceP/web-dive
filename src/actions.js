@@ -117,7 +117,7 @@ const ACTIONS = [
       const usable = box.options.filter((item) => !item.disabled);
       const options = clip(usable.map((item) => `${item.label}${item.selected ? '（已选）' : ''}`).join('\n'));
       if (!wanted.length) return { ok: true, options };
-      const picked = wanted.map((want) => usable.find((item) => same(item.label, want) || item.value === want) || usable.find((item) => item.label.includes(want)));
+      const picked = wanted.map((want) => usable.find((item) => same(item.label, want) || item.value === want));
       if (picked.includes(undefined)) return { ok: false, error: `没有“${wanted[picked.indexOf(undefined)]}”这个选项`, options };
       return browser.act((pageId) => browser.client.call('input_select', { pageId, ...target, selections: picked.map(({ value }) => ({ value })), purpose: '在下拉框里选择' }));
     },
@@ -163,13 +163,8 @@ const ACTIONS = [
       const [x, y] = [Number(args.x), Number(args.y)];
       if (!(x >= 0 && x <= shot.width && y >= 0 && y <= shot.height)) throw new Error(`位置不在截图里，截图是 ${shot.width}×${shot.height}`);
       const [left, top] = [x / shot.scale, y / shot.scale];
-      // 模型看图估的位置常常偏十几个像素，小按钮就点空了。点空时不点，把旁边能点的那几行给它。
-      await browser.observe();
-      const { view } = browser;
-      const { hit, near } = view.around(left, top);
-      if (!hit && near.length) return { ok: false, error: `没有点。这个位置上没有能点的东西，旁边有下面这些，用 click 按编号点`, matches: near.map((node) => view.line(node)).join('\n') };
-      const result = await browser.act((pageId) => browser.client.call('page_click', { pageId, x: left, y: top, clickCount: 1, purpose: '点击页面上的一个位置' }));
-      return hit && result.ok ? { ...result, hit: view.line(hit) } : result;
+      // 模型说点哪里就点哪里，不替它换位置，也不拦下来。
+      return browser.act((pageId) => browser.client.call('page_click', { pageId, x: left, y: top, clickCount: 1, purpose: '点击页面上的一个位置' }));
     },
   },
   {

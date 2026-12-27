@@ -17,13 +17,13 @@ const SILENT_PEAK = 300;
 const INFO_MS = 3000;
 
 const TOOL_NAMES = {
+  in_order: '按顺序做',
   open_page: '打开网页',
   read_page: '查看页面',
   find: '查找',
   click: '点击',
   type_text: '输入',
   press_key: '按键',
-  close_popup: '关闭弹窗',
   scroll_page: '滚动页面',
   go_back: '返回上一页',
   tab: '标签页',
@@ -318,8 +318,6 @@ function showStep(message) {
   }
   row.className = `step ${message.ok ? 'done' : 'failed'}`;
   row.querySelector('.dot').innerHTML = message.ok ? ICONS.done : ICONS.failed;
-  // 模型按 Escape 关弹窗时，实际点的是关闭按钮：名称也跟着改。
-  row.querySelector('.name').textContent = TOOL_NAMES[message.name] || message.name;
   row.querySelector('.detail').textContent = message.detail || '';
   row.querySelector('.detail').title = message.detail || '';
   row.querySelector('.took').textContent = seconds(message.ms);
@@ -343,7 +341,8 @@ function endTurn({ id, reason, steps, totalMs, toolMs, modelMs }) {
   const texts = {
     interrupted: `被新的指令打断${did}`,
     stopped: `已停止${did}`,
-    loop: `连续很多步都没有新进展，先停下来了${did}。换个说法，或者告诉它下一步怎么做`,
+    paused: `连续很多步都没有新进展，任务暂停了${did}。接下来怎么办？说“继续”，或者告诉它换个做法`,
+    loop: `连续很多步都没有新进展，任务暂停了${did}。接下来怎么办？说“继续”，或者告诉它换个做法`,
     stalled: steps ? `模型没有接着做下去${did}。说“继续”可以让它接着做` : '模型一直没有回应，重新连接后也没有。可能是网络或模型服务的问题，过一会儿再试',
     noise: '没听清，先停下来了',
     silent: `模型没有给出回应${did}。换个说法再说一次，或者说“继续”`,
